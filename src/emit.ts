@@ -19,7 +19,7 @@ const recordedUidsByRoot = new Map<number, Set<number>>()
 // instances can share a DOM root. Neither the wrapper nor the element owns the listeners.
 // Group registrations by app root so failed unmount hooks cannot strand listeners.
 const nativeListenersByRoot = new WeakMap<
-  ComponentInternalInstance,
+  ComponentInternalInstance['root'],
   Map<
     ComponentInternalInstance,
     { element: Element | undefined; cleanup: () => void }
@@ -153,7 +153,8 @@ export const recordEvent = (
 ): void => {
   // Functional component wrapper creates a parent component
   let wrapperVm = vm
-  while (typeof wrapperVm?.type === 'function') wrapperVm = wrapperVm.parent!
+  while (typeof wrapperVm?.type === 'function')
+    wrapperVm = wrapperVm.parent as ComponentInternalInstance
 
   const cid = wrapperVm.uid
   const rootCid = wrapperVm.root.uid
