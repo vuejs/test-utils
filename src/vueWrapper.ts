@@ -5,7 +5,12 @@ import { config } from './config'
 import type { EmittedArgs, EmittedEventName } from './types'
 import type { VueElement, VueNode } from './types'
 import { hasSetupState, mergeDeep } from './utils'
-import { getRootNodes } from './utils/getRootNodes'
+import {
+  getRootNodes,
+  getVaporRootElement,
+  getVaporRootNodes,
+  isVaporInstance
+} from './utils/getRootNodes'
 import {
   emitted,
   listenToNativeEvents,
@@ -192,6 +197,12 @@ export class VueWrapper<
       return this.getRootElement(subTree.suspense.activeBranch)
     }
     if (subTree.shapeFlag & ShapeFlags.COMPONENT) {
+      if (isVaporInstance(subTree.component)) {
+        return (
+          getVaporRootElement(getVaporRootNodes(subTree.component)) ??
+          this.vm.$el
+        )
+      }
       if (subTree.component?.subTree) {
         return this.getRootElement(subTree.component.subTree)
       }
