@@ -1,5 +1,7 @@
 import { type App, nextTick } from 'vue'
 import BaseWrapper from './baseWrapper'
+import { emittedVapor, listenToVaporNativeEvents } from './emit'
+import type { EmittedArgs, EmittedEventName } from './types'
 import { getVaporRootElement } from './utils/getRootNodes'
 
 /** Experimental DOM mounting. `vm` contains only unwrapped expose() bindings. */
@@ -16,6 +18,7 @@ export class VaporWrapper<
     private readonly updateProps: (props: Record<string, unknown>) => void
   ) {
     super(container)
+    listenToVaporNativeEvents(app, this.getRootNodes())
     app.onUnmount(() => {
       this.mounted = false
     })
@@ -52,10 +55,15 @@ export class VaporWrapper<
     return nextTick()
   }
 
-  emitted(_event?: string): never {
-    throw new Error(
-      'emitted is not supported for experimental Vapor mounting yet'
-    )
+  emitted<N extends EmittedEventName<Props>>(
+    eventName: N
+  ): EmittedArgs<Props, N>[] | undefined
+  emitted<T = unknown>(): Record<string, T[]>
+  emitted<T = unknown[]>(eventName: string): T[] | undefined
+  emitted<T = unknown>(
+    eventName?: string
+  ): Record<string, T[]> | T[] | undefined {
+    return emittedVapor<T>(this.app, eventName)
   }
 
   setData(_data?: Record<string, unknown>): never {

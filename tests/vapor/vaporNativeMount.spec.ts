@@ -641,19 +641,6 @@ describe('Vapor native mount', () => {
       )
     })
 
-    test('rejects emitted() even after a Vapor component emits an event', async () => {
-      const wrapper = mount(Counter, {
-        experimentalVapor: true,
-        props: { label: 'Count' }
-      })
-
-      // The click emits change, but the native wrapper does not expose event history.
-      await wrapper.get('button').trigger('click')
-      expect(() => wrapper.emitted('change')).toThrow(
-        'emitted is not supported'
-      )
-    })
-
     test('rejects setData on a mounted Vapor component', () => {
       const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 

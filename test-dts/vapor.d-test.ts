@@ -1,6 +1,7 @@
 import { expectType } from './index'
 import { type ComponentMountingOptions, type VaporWrapper, mount } from '../src'
 import type { DefineComponent, DirectiveBinding, VNode } from 'vue'
+import EventRoot from '../tests/vapor/EventRoot.vue'
 
 // No Vue 3.6-only types: published declarations must also work on Vue 3.5.
 declare const Component: DefineComponent<{ label: string }>
@@ -24,6 +25,14 @@ expectType<unknown>(wrapper.vm.$el.tagName)
 wrapper.setProps({ label: 'new' })
 // @ts-expect-error Props are typed.
 wrapper.setProps({ label: 1 })
+expectType<Record<string, unknown[]>>(wrapper.emitted())
+expectType<unknown[][] | undefined>(wrapper.emitted('change'))
+expectType<[number][] | undefined>(wrapper.emitted<[number]>('change'))
+
+const emitter = mount(EventRoot, { experimentalVapor: true })
+expectType<[number, string][] | undefined>(emitter.emitted('change'))
+expectType<[][] | undefined>(emitter.emitted('ready'))
+expectType<unknown[][] | undefined>(emitter.emitted('undeclared'))
 
 // Shape of a compiled <script setup vapor> component with defineExpose().
 declare const ScriptSetup: (
