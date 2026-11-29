@@ -4,6 +4,7 @@ import type {
   devtools
 } from 'vue'
 import { setDevtoolsHook } from 'vue'
+import domEvents from './constants/dom-events'
 import { getGlobalThis } from './utils'
 
 type Events<T = unknown> = Record<number, Record<string, T[]>>
@@ -32,6 +33,46 @@ export function emitted<T = unknown>(
 export const attachEmitListener = () => {
   // use devtools to capture this "emit"
   setDevtoolsHook(createDevTools(), {})
+}
+
+export function listenToNativeEvents(
+  rootNodes: readonly Node[],
+  declaredEmits: ComponentPublicInstance['$options']['emits'],
+  record: (event: string, args: unknown[]) => void
+): Array<() => void> {
+  const emits = declaredEmits
+    ? // if emits is declared as an array
+      Array.isArray(declaredEmits)
+      ? // use it
+        declaredEmits
+      : // otherwise it's declared as an object
+        // and we only need the keys
+        Object.keys(declaredEmits)
+    : []
+
+  const elementRoots = rootNodes.filter(
+    (node): node is Element => node instanceof Element
+  )
+  if (elementRoots.length !== 1) {
+    return []
+  }
+  const element = elementRoots[0]!
+  const cleanUpCallbacks: Array<() => void> = []
+  for (const eventName of Object.keys(domEvents)) {
+    // if a component includes events in 'emits' with the same name as native
+    // events, the native events with that name should be ignored
+    // @see https://github.com/vuejs/rfcs/blob/master/active-rfcs/0030-emits-option.md#fallthrough-control
+    if (emits.includes(eventName)) continue
+
+    const eventListener: EventListener = (...args) => {
+      record(eventName, args)
+    }
+    element.addEventListener(eventName, eventListener)
+    cleanUpCallbacks.push(() => {
+      element.removeEventListener(eventName, eventListener)
+    })
+  }
+  return cleanUpCallbacks
 }
 
 function captureDevtoolsVueComponentEmitEvent(

@@ -2,12 +2,16 @@ import type { App, ComponentPublicInstance, VNode } from 'vue'
 import { nextTick, proxyRefs, unref } from 'vue'
 
 import { config } from './config'
-import domEvents from './constants/dom-events'
 import type { VueElement, VueNode } from './types'
 import type { EmittedArgs, EmittedEventName } from './types'
 import { hasSetupState, mergeDeep } from './utils'
 import { getRootNodes } from './utils/getRootNodes'
-import { emitted, recordEvent, removeEventHistory } from './emit'
+import {
+  emitted,
+  listenToNativeEvents,
+  recordEvent,
+  removeEventHistory
+} from './emit'
 import BaseWrapper from './baseWrapper'
 import {
   WrapperType,
@@ -164,7 +168,14 @@ export class VueWrapper<
     }
     this.__setProps = setProps
 
-    this.attachNativeEventListener()
+    const component = this.vm
+    if (component) {
+      this.cleanUpCallbacks = listenToNativeEvents(
+        this.getRootNodes(),
+        component.$options.emits,
+        (event, args) => recordEvent(component.$, event, args)
+      )
+    }
 
     config.plugins.VueWrapper.extend(this)
   }
@@ -215,43 +226,6 @@ export class VueWrapper<
 
   exists() {
     return !this.getCurrentComponent().isUnmounted
-  }
-
-  private attachNativeEventListener(): void {
-    const vm = this.vm
-    if (!vm) return
-
-    const emits = vm.$options.emits
-      ? // if emits is declared as an array
-        Array.isArray(vm.$options.emits)
-        ? // use it
-          vm.$options.emits
-        : // otherwise it's declared as an object
-          // and we only need the keys
-          Object.keys(vm.$options.emits)
-      : []
-
-    const elementRoots = this.getRootNodes().filter(
-      (node): node is Element => node instanceof Element
-    )
-    if (elementRoots.length !== 1) {
-      return
-    }
-    const element = elementRoots[0]!
-    for (const eventName of Object.keys(domEvents)) {
-      // if a component includes events in 'emits' with the same name as native
-      // events, the native events with that name should be ignored
-      // @see https://github.com/vuejs/rfcs/blob/master/active-rfcs/0030-emits-option.md#fallthrough-control
-      if (emits.includes(eventName)) continue
-
-      const eventListener: EventListener = (...args) => {
-        recordEvent(vm.$, eventName, args)
-      }
-      element.addEventListener(eventName, eventListener)
-      this.cleanUpCallbacks.push(() => {
-        element.removeEventListener(eventName, eventListener)
-      })
-    }
   }
 
   get element(): T['$el'] {
