@@ -248,9 +248,9 @@ export class VueWrapper<
     return selector ? props[selector] : props
   }
 
-  emitted<N extends EmittedEventName<T>>(
+  emitted<N extends EmittedEventName<T['$props']>>(
     eventName: N
-  ): undefined | EmittedArgs<T, N>[]
+  ): undefined | EmittedArgs<T['$props'], N>[]
   emitted<T2 = unknown>(): Record<string, T2[]>
   emitted<T2 = unknown[]>(eventName: string): undefined | T2[]
   emitted<T2 = unknown>(
@@ -259,9 +259,9 @@ export class VueWrapper<
     return emitted(this.vm, eventName)
   }
 
-  emit<N extends EmittedEventName<T> | (string & {})>(
+  emit<N extends EmittedEventName<T['$props']> | (string & {})>(
     eventName: N,
-    ...args: EmittedArgs<T, N>
+    ...args: EmittedArgs<T['$props'], N>
   ): Promise<void>
   emit(eventName: string, ...args: unknown[]): Promise<void> {
     this.vm.$emit(eventName, ...args)

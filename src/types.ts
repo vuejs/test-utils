@@ -4,7 +4,6 @@ import type {
   Component,
   ComponentInternalInstance,
   ComponentOptions,
-  ComponentPublicInstance,
   Directive,
   FunctionalComponent,
   Plugin,
@@ -184,9 +183,9 @@ type EmitHandler = (...args: any[]) => any
  * `onXxx` handler props Vue generates for them. Components that declare
  * nothing resolve to `string` — the runtime accepts any event name.
  */
-export type EmittedEventName<T extends ComponentPublicInstance> = Uncapitalize<
+export type EmittedEventName<P> = Uncapitalize<
   Exclude<
-    Extract<keyof T['$props'], `on${Capitalize<string>}`>,
+    Extract<keyof P, `on${Capitalize<string>}`>,
     `onVnode${string}`
   > extends `on${infer Name}`
     ? Name
@@ -196,11 +195,11 @@ export type EmittedEventName<T extends ComponentPublicInstance> = Uncapitalize<
 /**
  * Argument tuple of one emitted event, taken from its `onXxx` handler prop.
  * Falls back to `unknown[]` for events without a typed payload.
+ * Checks the props as a whole, without distributing over unions.
  */
-export type EmittedArgs<
-  T extends ComponentPublicInstance,
-  N extends string
-> = T['$props'] extends { [K in `on${Capitalize<N>}`]?: infer Handler }
+export type EmittedArgs<P, N extends string> = [P] extends [
+  { [K in `on${Capitalize<N>}`]?: infer Handler }
+]
   ? NonNullable<Handler> extends EmitHandler
     ? Parameters<NonNullable<Handler>>
     : unknown[]
