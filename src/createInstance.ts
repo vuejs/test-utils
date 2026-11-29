@@ -157,9 +157,9 @@ function createVaporInstance(
   // As in a compiled v-bind="props", one dynamic source tracks both new keys
   // and existing values, without treating listener props as getters.
   const app = createVaporApp(originalComponent, { $: [() => props] })
-  attachEmitListener()
   const global = mergeGlobalProperties(options.global)
   configureApp(app, { ...global, mixins: [], stubs: {} })
+  attachEmitListener(app)
   return { app, props, componentRef: null }
 }
 

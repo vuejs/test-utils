@@ -28,6 +28,7 @@ const wrapper = mount(Counter, {
 })
 expect(wrapper.get('button').text()).toBe('Count:0')
 await wrapper.get('button').trigger('click')
+expect(wrapper.emitted('change')).toEqual([[1]])
 wrapper.unmount()
 ```
 
@@ -46,7 +47,15 @@ queries read the mount container.
 Pass initial props to `mount()` and update them with `await wrapper.setProps(...)`.
 `VaporWrapper` has no `props()` method; assert the result in the rendered DOM instead.
 
-`emitted` is not implemented yet and throws explicitly. Component discovery, ref selectors, shallow/stubs,
+`emitted()` records component emits from the mounted Vapor root, including during
+setup. Like `VueWrapper`, it also listens for native DOM events on the single
+element root present at mount, if there is one. Names declared in the component's
+`emits` are recorded only as component emits.
+It requires Vue's development build or a production bundler build with
+`__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
+`emitted()` throws.
+
+Component discovery, ref selectors, shallow/stubs,
 mounting-option slots/data/mixins/mocks and SSR are also unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
