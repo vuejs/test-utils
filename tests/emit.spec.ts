@@ -126,6 +126,133 @@ describe('emitted', () => {
     expect(wrapper.emitted().input).toHaveLength(1)
   })
 
+  it('records each native event once across repeated component lookups', async () => {
+    const Item = defineComponent({ render: () => h('button', 'click') })
+    const root = mount({ render: () => h('div', [h(Item)]) })
+    // Exercise three lookup paths for the same mounted instance before dispatching a click.
+    const child = root.getComponent(Item)
+    const found = root.findComponent(Item)
+    const [listed] = root.findAllComponents(Item)
+
+    await child.trigger('click')
+
+    expect(child.emitted('click')).toHaveLength(1)
+    expect(found.emitted('click')).toEqual(child.emitted('click'))
+    expect(listed!.emitted('click')).toEqual(child.emitted('click'))
+
+    // A second dispatch must still count, even when triggered through a different wrapper.
+    await found.trigger('click')
+    expect(child.emitted('click')).toHaveLength(2)
+    root.unmount()
+  })
+
+  it('records once per instance when repeated lookups share a DOM root', () => {
+    const Item = defineComponent({ render: () => h('button') })
+    const root = mount({ render: () => h(Item) })
+    const child = root.getComponent(Item)
+    root.getComponent(Item)
+    const button = child.element as HTMLButtonElement
+
+    expect(root.element).toBe(button)
+    button.click()
+    expect(root.emitted('click')).toHaveLength(1)
+    expect(child.emitted('click')).toHaveLength(1)
+
+    root.unmount()
+    button.click()
+    expect(root.emitted('click')).toBeUndefined()
+    expect(child.emitted('click')).toBeUndefined()
+  })
+
+  it.each(['root', 'child'])(
+    'removes native listeners when a %s unmount hook throws',
+    target => {
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const fail = () => {
+        throw new Error('teardown failed')
+      }
+      const Item = defineComponent({
+        beforeUnmount: target === 'child' ? fail : undefined,
+        render: () => h('button')
+      })
+      const root = mount({
+        beforeUnmount: target === 'root' ? fail : undefined,
+        render: () => h('div', [h(Item)])
+      })
+      const child = root.getComponent(Item)
+      const button = child.element as HTMLButtonElement
+      const element = root.element as HTMLElement
+      try {
+        expect(() => root.unmount()).toThrow('teardown failed')
+        expect(root.emitted('click')).toBeUndefined()
+        expect(child.emitted('click')).toBeUndefined()
+        // Neither instance has recorded an event before teardown.
+        button.click()
+        element.click()
+        expect(root.emitted('click')).toBeUndefined()
+        expect(child.emitted('click')).toBeUndefined()
+      } finally {
+        warning.mockRestore()
+      }
+    }
+  )
+
+  it('stops recording native events when a child is removed', async () => {
+    const Item = defineComponent({ render: () => h('button', 'click') })
+    const root = mount(
+      defineComponent({
+        props: { show: { type: Boolean, default: true } },
+        render() {
+          return h('div', this.show ? [h(Item)] : [])
+        }
+      })
+    )
+    const child = root.getComponent(Item)
+    const button = child.element as HTMLButtonElement
+    await child.trigger('click')
+
+    await root.setProps({ show: false })
+    // A retained DOM node can dispatch events even after Vue removes it.
+    // Its old history should remain until app unmount, but must not grow.
+    button.click()
+    expect(child.emitted('click')).toHaveLength(1)
+
+    await root.setProps({ show: true })
+    const replacement = root.getComponent(Item)
+    await replacement.trigger('click')
+    expect(replacement.emitted('click')).toHaveLength(1)
+
+    const replacementButton = replacement.element as HTMLButtonElement
+    root.unmount()
+    // Dispatch after unmount to check that the listener cannot recreate the cleared history.
+    replacementButton.click()
+    expect(child.emitted('click')).toBeUndefined()
+    expect(replacement.emitted('click')).toBeUndefined()
+  })
+
+  it('records native events on a replacement root found by a new lookup', async () => {
+    const Item = defineComponent({
+      props: { tag: { type: String, default: 'button' } },
+      render() {
+        return h(this.tag, 'click')
+      }
+    })
+    const wrapper = mount(Item)
+    const oldButton = wrapper.element as HTMLButtonElement
+    await wrapper.trigger('click')
+
+    // Changing the tag replaces the DOM root without remounting the component.
+    // The next lookup should listen to the new root and stop listening to the old one.
+    await wrapper.setProps({ tag: 'div' })
+    const found = wrapper.getComponent(Item)
+    oldButton.click()
+    expect(found.emitted('click')).toHaveLength(1)
+
+    await found.trigger('click')
+    expect(wrapper.emitted('click')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('should not propagate child custom events', () => {
     const Child = defineComponent({
       name: 'Child',

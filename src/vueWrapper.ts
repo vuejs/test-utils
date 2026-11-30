@@ -9,8 +9,8 @@ import { getRootNodes } from './utils/getRootNodes'
 import {
   emitted,
   listenToNativeEvents,
-  recordEvent,
-  removeEventHistory
+  removeEventHistory,
+  removeNativeEventListeners
 } from './emit'
 import BaseWrapper from './baseWrapper'
 import {
@@ -138,7 +138,6 @@ export class VueWrapper<
   private readonly __setProps:
     | ((props: Record<string, unknown>) => void)
     | undefined
-  private cleanUpCallbacks: Array<() => void> = []
 
   constructor(
     app: App | null,
@@ -168,13 +167,8 @@ export class VueWrapper<
     }
     this.__setProps = setProps
 
-    const component = this.vm
-    if (component) {
-      this.cleanUpCallbacks = listenToNativeEvents(
-        this.getRootNodes(),
-        component.$options.emits,
-        (event, args) => recordEvent(component.$, event, args)
-      )
+    if (this.vm) {
+      listenToNativeEvents(this.vm, this.getRootNodes())
     }
 
     config.plugins.VueWrapper.extend(this)
@@ -331,12 +325,12 @@ export class VueWrapper<
         `wrapper.unmount() can only be called by the root wrapper`
       )
     }
-    this.cleanUpCallbacks.forEach(cb => cb())
-    this.cleanUpCallbacks = []
 
     try {
       this.__app.unmount()
     } finally {
+      // A throwing lifecycle hook can prevent component listener cleanup.
+      removeNativeEventListeners(this.vm)
       // the emit recorder is still active while unmounting, so clear the
       // history afterwards to also drop events emitted by unmount hooks
       removeEventHistory(this.vm)
