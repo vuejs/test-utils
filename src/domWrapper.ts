@@ -8,6 +8,7 @@ import { isRefSelector } from './utils'
 import { createWrapperError } from './errorWrapper'
 import { getRootNodes } from './utils/getRootNodes'
 import { isElement } from './utils/isElement'
+import { looseEqual } from './utils/vueShared'
 
 export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
   protected readonly subTree: VNode | null | undefined = null
@@ -132,13 +133,17 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
     } else if (tagName === 'INPUT' && type === 'radio') {
       return this.setChecked(value)
     } else if (tagName === 'SELECT') {
-      if (Array.isArray(value)) {
-        const selectElement = element as unknown as HTMLSelectElement
-        for (const option of selectElement.options) {
-          option.selected = value.includes(option.value)
+      const selectElement = element as unknown as HTMLSelectElement
+      selectOptions(selectElement, value)
+      // no option matches: compare with the option strings, as before
+      if (selectElement.selectedIndex === -1) {
+        if (Array.isArray(value)) {
+          for (const option of selectElement.options) {
+            option.selected = value.includes(option.value)
+          }
+        } else {
+          element.value = value
         }
-      } else {
-        element.value = value
       }
 
       this.trigger('input')
@@ -176,6 +181,28 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
     const parentWrapper = new DOMWrapper(parentElement)
     parentWrapper.trigger('input')
     return parentWrapper.trigger('change')
+  }
+}
+
+// v-model on <select> compares its value with the value bound to each option
+// (`:value` can be null, an object, a number...): select the options likewise
+function selectOptions(select: HTMLSelectElement, value: unknown) {
+  const options = Array.from(select.options)
+  const getValue = (option: HTMLOptionElement & { _value?: unknown }) =>
+    '_value' in option ? option._value : option.value
+  if (!select.multiple) {
+    select.selectedIndex = options.findIndex(o =>
+      looseEqual(getValue(o), value)
+    )
+    return
+  }
+  const values =
+    Array.isArray(value) || value instanceof Set ? Array.from(value) : [value]
+  for (const option of options) {
+    // an option also matches by its string value, as before
+    option.selected = values.some(
+      v => looseEqual(getValue(option), v) || v === option.value
+    )
   }
 }
 

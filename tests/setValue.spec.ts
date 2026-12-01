@@ -118,6 +118,93 @@ describe('setValue', () => {
       expect(wrapper.emitted('input')).toHaveLength(2)
     })
 
+    it('selects the option bound to null', async () => {
+      const Comp = defineComponent({
+        data: () => ({ category: 'news' as string | null }),
+        template: `
+          <select v-model="category">
+            <option :value="null">None</option>
+            <option value="news">News</option>
+          </select>`
+      })
+      const wrapper = mount(Comp)
+      const select = wrapper.find<HTMLSelectElement>('select')
+      await select.setValue(null)
+
+      expect(select.element.selectedIndex).toBe(0)
+      expect(wrapper.vm.category).toBeNull()
+    })
+
+    // https://github.com/vuejs/test-utils/issues/2627
+    it('selects the option bound to an equal object', async () => {
+      const types = [
+        { id: 1, name: 'Jedi' },
+        { id: 2, name: 'Sith' }
+      ]
+      const Comp = defineComponent({
+        data: () => ({ types, type: types[0] }),
+        template: `
+          <select v-model="type">
+            <option v-for="t in types" :key="t.id" :value="t">{{ t.name }}</option>
+          </select>`
+      })
+      const wrapper = mount(Comp)
+      const select = wrapper.find<HTMLSelectElement>('select')
+      await select.setValue({ id: 2, name: 'Sith' })
+
+      expect(select.element.selectedIndex).toBe(1)
+      expect(wrapper.vm.type).toEqual({ id: 2, name: 'Sith' })
+    })
+
+    it('sets multiselect options bound to numbers', async () => {
+      const Comp = defineComponent({
+        data: () => ({ ids: [] as number[] }),
+        template: `
+          <select v-model="ids" multiple>
+            <option :value="1">One</option>
+            <option :value="2">Two</option>
+            <option :value="3">Three</option>
+          </select>`
+      })
+      const wrapper = mount(Comp)
+      await wrapper.find('select').setValue([1, 3])
+
+      expect(wrapper.vm.ids).toEqual([1, 3])
+    })
+
+    it('tells apart options bound to objects without own keys', async () => {
+      const urls = [new URL('https://a.dev'), new URL('https://b.dev')]
+      const Comp = defineComponent({
+        data: () => ({ urls, url: urls[0] }),
+        template: `
+          <select v-model="url">
+            <option v-for="u in urls" :key="u.href" :value="u">{{ u.host }}</option>
+          </select>`
+      })
+      const wrapper = mount(Comp)
+      const select = wrapper.find<HTMLSelectElement>('select')
+      await select.setValue(urls[1])
+
+      expect(select.element.selectedIndex).toBe(1)
+      expect(wrapper.vm.url).toBe(urls[1])
+    })
+
+    it('still matches multiselect options by their string value', async () => {
+      const Comp = defineComponent({
+        data: () => ({ values: [] as (string | null)[] }),
+        template: `
+          <select v-model="values" multiple>
+            <option :value="null">None</option>
+            <option value="a">A</option>
+            <option value="b">B</option>
+          </select>`
+      })
+      const wrapper = mount(Comp)
+      await wrapper.find('select').setValue(['None', 'a'])
+
+      expect(wrapper.vm.values).toEqual([null, 'a'])
+    })
+
     it('does trigger input and change event on select', async () => {
       const onInput = vi.fn()
       const onChange = vi.fn()
