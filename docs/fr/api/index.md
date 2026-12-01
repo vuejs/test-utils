@@ -1735,17 +1735,13 @@ test('setValue sur une liste déroulante à choix multiples', async () => {
 Vous devriez utiliser `await` lorsque vous appelez `setValue` pour vous assurer que Vue met à jour le DOM avant de faire une vérification.
 :::
 
-::: warning Valeurs objets sur `<select>`
-`setValue` compare la valeur passée à la chaîne `value` de l'élément
-`<option>`, qui reste une chaîne même lorsque le template lie un objet à
-`v-model`. Passer l'objet lui-même ne correspondra à aucune option.
-Sélectionnez plutôt l'option par son index puis déclenchez un événement
-`change` :
+::: tip Valeurs liées aux `<option>`
+Comme `v-model`, `setValue` compare la valeur à celle liée à chaque
+`<option>`, qui peut être `null`, un nombre ou un objet (comparé par contenu) :
 
 ```js
-const select = wrapper.find('select')
-;(select.element as HTMLSelectElement).selectedIndex = 1
-await select.trigger('change')
+// <option v-for="type in types" :key="type.id" :value="type">
+await wrapper.find('select').setValue({ id: 2, name: 'Sith' })
 ```
 :::
 
