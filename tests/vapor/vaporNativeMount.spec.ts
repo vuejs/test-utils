@@ -602,32 +602,37 @@ describe('Vapor native mount', () => {
   })
 
   describe('unsupported wrapper methods', () => {
-    test('rejects findComponent on a native Vapor wrapper', () => {
-      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
+    test('rejects VDOM-only prop reads and programmatic emits', () => {
+      const wrapper = mount(Greeting, {
+        experimentalVapor: true,
+        props: { name: 'Ada' }
+      })
 
-      // Even the mounted component itself cannot be looked up by definition.
-      expect(() => wrapper.findComponent(ExposedCounter)).toThrow(
-        'Component discovery is not supported for Vapor'
+      expect(() => wrapper.props('name')).toThrow(
+        'props is not supported for Vapor'
+      )
+      expect(() => wrapper.emit('change')).toThrow(
+        'emit is not supported for Vapor'
       )
     })
 
-    test('rejects findAllComponents on a native Vapor wrapper', () => {
-      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
+    test.each(['findComponent', 'getComponent', 'findAllComponents'] as const)(
+      '%s rejects non-definition selectors on a native Vapor wrapper',
+      method => {
+        const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 
-      // Returning an empty list would imply that the search ran and found nothing.
-      expect(() => wrapper.findAllComponents(ExposedCounter)).toThrow(
-        'Component discovery is not supported for Vapor'
-      )
-    })
-
-    test('rejects getComponent on a native Vapor wrapper', () => {
-      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
-
-      // Report unsupported discovery rather than a missing component.
-      expect(() => wrapper.getComponent(ExposedCounter)).toThrow(
-        'Component discovery is not supported for Vapor'
-      )
-    })
+        // These are unsupported selector forms, not valid queries with no match.
+        for (const selector of [
+          'button',
+          { name: 'Counter' },
+          { ref: 'child' }
+        ]) {
+          expect(() => wrapper[method](selector)).toThrow(
+            'Component discovery is not supported for Vapor'
+          )
+        }
+      }
+    )
 
     test('rejects DOM ref selectors on a native Vapor wrapper', () => {
       const wrapper = mount(Counter, {

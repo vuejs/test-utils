@@ -8,12 +8,15 @@ import type {
 import { onBeforeUnmount, setDevtoolsHook } from 'vue'
 import domEvents from './constants/dom-events'
 import { getGlobalThis } from './utils'
+import type { VaporInstance } from './utils/getRootNodes'
 
 type Events<T = unknown> = Record<number, Record<string, T[]>>
 
 const enum DevtoolsHooks {
   // Confirms that Vue's DevTools hook is reporting events for this app.
   APP_INIT = 'app:init',
+  // Supplies the mounted instance and its parent UID for discovery.
+  COMPONENT_ADDED = 'component:added',
   // Reports a component's emit() call, not a native DOM event.
   COMPONENT_EMIT = 'component:emit'
 }
@@ -31,14 +34,41 @@ const nativeListenersByRoot = new WeakMap<
   >
 >()
 
-type VaporEventState = {
+// Only the Vapor instance fields discovery needs; no dependency on Vue 3.6 types.
+export type ObservedVaporInstance = VaporInstance & {
+  uid: number
+  type: object
+  exposed: Record<string, unknown> | null
+  parent: ObservedChild | null
+  isDeactivated?: boolean
+}
+
+// Explicit interop lets descendants and their parents belong to either renderer.
+export type ObservedChild = ObservedVaporInstance | ComponentInternalInstance
+
+type VaporDevtoolsState = {
   // Set when the hook receives app:init for this mount. Keep it after unmount
   // so emitted() returns empty history rather than throwing.
   supported: boolean
   // Maps event names to argument lists. Unset on unmount to stop recording.
   history?: Map<string, unknown[][]>
+  // Descendants keyed by UID in mount-notification order. Cached instances
+  // stay indexed on deactivation and are filtered during lookup.
+  children: Map<number, ObservedChild>
 }
-const vaporEvents = new WeakMap<App, VaporEventState>()
+const vaporApps = new WeakMap<App, VaporDevtoolsState>()
+
+export function getVaporAppDescendants(
+  app: App
+): ReadonlyMap<number, ObservedChild> {
+  const state = vaporApps.get(app)
+  if (!state?.supported) {
+    throw new Error(
+      'Vapor component discovery requires a Vue development build or a production build with DevTools enabled'
+    )
+  }
+  return state.children
+}
 
 export function emitted<T = unknown>(
   vm: ComponentPublicInstance,
@@ -55,7 +85,7 @@ export function emitted<T = unknown>(
 }
 
 export function emittedVapor<T>(app: App, eventName?: string) {
-  const state = vaporEvents.get(app)
+  const state = vaporApps.get(app)
   if (!state?.supported) {
     throw new Error(
       'Vapor emitted() requires a Vue development build or a production build with DevTools enabled; assert against listener props instead'
@@ -72,7 +102,7 @@ export function emittedVapor<T>(app: App, eventName?: string) {
 }
 
 export function listenToVaporNativeEvents(app: App, roots: Node[]) {
-  const state = vaporEvents.get(app)
+  const state = vaporApps.get(app)
   const element = singleElementRoot(roots)
   if (!state?.supported || !element) return
 
@@ -86,10 +116,15 @@ export function listenToVaporNativeEvents(app: App, roots: Node[]) {
 
 export const attachEmitListener = (vaporApp?: App) => {
   if (vaporApp) {
-    const state: VaporEventState = { supported: false, history: new Map() }
-    vaporEvents.set(vaporApp, state)
+    const state: VaporDevtoolsState = {
+      supported: false,
+      history: new Map(),
+      children: new Map()
+    }
+    vaporApps.set(vaporApp, state)
     vaporApp.onUnmount(() => {
       state.history = undefined
+      state.children.clear()
     })
   }
   setDevtoolsHook(createDevTools(), {})
@@ -181,13 +216,20 @@ export function removeNativeEventListeners(vm: ComponentPublicInstance): void {
 }
 
 function captureDevtoolsEvent(eventType: string, payload: any[]) {
-  const [app, source, event, args] = payload
-  const state = vaporEvents.get(app)
+  const [app] = payload
+  const state = vaporApps.get(app)
   if (eventType === DevtoolsHooks.APP_INIT) {
     // Vue only sends this notification in builds that also report emits.
     if (state) state.supported = true
+  } else if (eventType === DevtoolsHooks.COMPONENT_ADDED) {
+    const [, uid, parentUid, instance] = payload
+    // Ignore the mount root and stop indexing when the app begins unmounting.
+    if (state?.history && parentUid !== undefined) {
+      state.children.set(uid, instance as ObservedChild)
+    }
   } else if (eventType === DevtoolsHooks.COMPONENT_EMIT) {
-    if (!state) return recordEvent(source, event, args)
+    const [, source, event, args] = payload
+    if (!state || !('vapor' in source)) return recordEvent(source, event, args)
     const { history } = state
     // Ignore descendants and stop recording as soon as unmount clears history.
     if (!history || source !== source.root) return
@@ -206,8 +248,7 @@ function recordVaporEvent(
   calls.push(args)
 }
 
-// devtools hook only catches Vue component custom events,
-// and forwards to the global devtools hook if there is one
+// Record events for VTU and preserve forwarding to external DevTools.
 function createDevTools(): any {
   return {
     emit(eventType, ...payload) {
@@ -218,6 +259,14 @@ function createDevTools(): any {
       )
     },
     cleanupBuffer(component) {
+      // This runs even when the downstream hook suppresses component:removed.
+      const { appContext, uid, root } = component as ComponentInternalInstance
+      const state = vaporApps.get(appContext.app)
+      if (state) {
+        state.children.delete(uid)
+        // Native Vapor roots don't go through VueWrapper.unmount().
+        if (component === root) removeEventHistoryForRoot(uid)
+      }
       const hook = getGlobalThis().__VUE_DEVTOOLS_GLOBAL_HOOK__
       // Vue only emits `component:removed` to hooks implementing cleanupBuffer
       return hook?.cleanupBuffer ? hook.cleanupBuffer(component) : true
@@ -230,13 +279,18 @@ export const recordEvent = (
   event: string,
   args: unknown[]
 ): void => {
-  // See captureDevtoolsEvent for native Vapor root emit tracking.
-  if ('vapor' in vm || 'vapor' in vm.root) return
+  // Vapor emits use their own history. Stop recording VDOM child emits when
+  // the native mount starts unmounting, even if a child wrapper is still held.
+  if ('vapor' in vm) return
+  const hasVaporRoot = 'vapor' in vm.root
+  if (hasVaporRoot && !vaporApps.get(vm.appContext.app)?.history) return
 
-  // Functional component wrapper creates a parent component
+  // Functional components use the nearest stateful VDOM parent's history,
+  // but never attribute their events to a Vapor parent.
   let wrapperVm = vm
-  while (typeof wrapperVm?.type === 'function')
+  while (typeof wrapperVm?.type === 'function' && !('vapor' in wrapperVm))
     wrapperVm = wrapperVm.parent as ComponentInternalInstance
+  if (!wrapperVm || 'vapor' in wrapperVm) return
 
   const cid = wrapperVm.uid
   const rootCid = wrapperVm.root.uid
@@ -254,7 +308,10 @@ export const recordEvent = (
 }
 
 export const removeEventHistory = (vm: ComponentPublicInstance): void => {
-  const rootCid = vm.$.root.uid
+  removeEventHistoryForRoot(vm.$.root.uid)
+}
+
+function removeEventHistoryForRoot(rootCid: number) {
   const uids = recordedUidsByRoot.get(rootCid)
   if (!uids) return
 

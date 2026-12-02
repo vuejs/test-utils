@@ -3,7 +3,7 @@ import type { VNode, VNodeArrayChildren } from 'vue'
 import { ShapeFlags } from './vueShared'
 
 // Keep the boundary structural so declarations remain usable with Vue 3.5.
-interface VaporInstance {
+export interface VaporInstance {
   vapor: true
   block: VaporBlock
 }
@@ -45,14 +45,21 @@ export function getVaporRootNodes(block: VaporBlock): Node[] {
   return nodes
 }
 
-export function getVaporRootElement(nodes: Node[]) {
+export function getVaporRootElement(
+  nodes: Node[],
+  multiRootFallback: 'parent' | 'first-node' = 'parent'
+) {
   // Keep anchors for html(), but don't count them as rendered roots.
   const roots = nodes.filter(
     node =>
       node.nodeType !== Node.COMMENT_NODE &&
       !(node.nodeType === Node.TEXT_NODE && node.nodeValue === '')
   )
-  return roots.length > 1 ? roots[0]!.parentNode : (roots[0] ?? nodes[0])
+  if (roots.length === 1) return roots[0]
+  if (roots.length > 1 && multiRootFallback === 'parent') {
+    return roots[0]!.parentNode
+  }
+  return roots[0] ?? nodes[0]
 }
 
 export function getRootNodes(vnode: VNode): Node[] {
