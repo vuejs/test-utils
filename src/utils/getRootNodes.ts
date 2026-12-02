@@ -3,7 +3,7 @@ import type { VNode, VNodeArrayChildren } from 'vue'
 import { ShapeFlags } from './vueShared'
 
 // Keep the boundary structural so declarations remain usable with Vue 3.5.
-interface VaporInstance {
+export interface VaporInstance {
   vapor: true
   block: VaporBlock
 }

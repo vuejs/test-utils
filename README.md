@@ -45,7 +45,9 @@ components and as `Record<string, unknown>` otherwise. It is not a
 queries read the mount container.
 
 Pass initial props to `mount()` and update them with `await wrapper.setProps(...)`.
-`VaporWrapper` has no `props()` method; assert the result in the rendered DOM instead.
+`VaporWrapper` has the same public method names as `VueWrapper`, but `props()`,
+`emit()`, `setData()` and wrapper-level `setValue()` throw on Vapor mounts.
+Assert prop updates in the rendered DOM and use a DOM wrapper to set form values.
 
 `emitted()` records component emits from the mounted Vapor root, including during
 setup. Like `VueWrapper`, it also listens for native DOM events on the single
@@ -55,7 +57,32 @@ It requires Vue's development build or a production bundler build with
 `__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
 `emitted()` throws.
 
-Component discovery, ref selectors, shallow/stubs,
+On native Vapor root and child wrappers, component discovery matches descendants
+by exact component definition. A child wrapper searches only its own subtree,
+not itself or its siblings. Install `vaporInteropPlugin` in `global.plugins` to
+render and discover VDOM descendants. `findComponent(Child)`
+returns the first live match or an empty wrapper; `getComponent(Child)` returns
+the same match or throws.
+`findAllComponents(Child)` returns one wrapper per live match, even if instances
+share a DOM root, or `[]` if there are no matches. Matches follow mount
+notification order, not DOM order after a keyed move. Deactivated KeepAlive
+subtrees are excluded until reactivation. Vapor child wrappers provide
+DOM queries scoped to their rendered roots and an exposed-only `vm`; they cannot
+read event history, update props or unmount the app.
+These methods exist for API compatibility but throw explicit errors. VDOM matches return
+the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
+mount-root controls. Discovery requires the same DevTools-enabled build as
+`emitted()`.
+Typed definitions return renderer-specific wrappers where the types identify the
+renderer. Ambiguous SFCs and options return a union: common method shapes are
+callable without narrowing, but unsupported Vapor operations still throw and
+`vm` does not promise VDOM internals. For an ambiguous discovery result,
+narrow with `child instanceof VueWrapper` before chaining component discovery:
+the two renderers have different selector overloads. Broad selectors that could
+be functional VDOM components also include `DOMWrapper`, which has no `vm`;
+narrow those results with `'vm' in child` before using component-only methods.
+
+Component lookup by name, ref, or CSS, ref selectors for DOM queries, shallow/stubs,
 mounting-option slots/data/mixins/mocks and SSR are also unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set

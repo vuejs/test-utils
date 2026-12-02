@@ -14,7 +14,7 @@ import type { GlobalMountOptions, MountingOptions } from './types'
 import { trackInstance } from './utils/autoUnmount'
 import type { VueWrapper } from './vueWrapper'
 import { createVueWrapper } from './wrapperFactory'
-import { VaporWrapper } from './vaporWrapper'
+import { type VaporExposed, VaporWrapper } from './vaporWrapper'
 
 type ShimSlotReturnType<T> = T extends (...args: infer P) => any
   ? (...args: P) => any
@@ -63,14 +63,6 @@ type VaporMountingOptions<P> = Pick<
     directives?: Record<string, VaporDirective>
   }
 }
-
-// A Vapor wrapper's vm only holds defineExpose() bindings. DefineComponent and
-// defineVaporComponent types resolve to instance types instead, so fall back to
-// an untyped record for them (checked structurally to support Vue 3.5 types).
-type VaporExposed<C> =
-  ComponentExposed<C> extends { $props: any } | { vapor: true }
-    ? Record<string, unknown>
-    : ComponentExposed<C>
 
 export type MountComponent<T> = T extends
   | ((...args: any) => any)
