@@ -1214,13 +1214,13 @@ const RootComponent = {
   template: '<child-component class="root" />'
 }
 const wrapper = mount(RootComponent)
-const rootByCss = wrapper.findComponent('.root') // => finds Root
-expect(rootByCss.vm.$options.name).toBe('Root')
+const rootByCss = wrapper.findComponent('.root') // => finds Child
+expect(rootByCss.vm.$options.name).toBe('Child')
 const childByCss = wrapper.findComponent('.child')
-expect(childByCss.vm.$options.name).toBe('Root') // => still Root
+expect(childByCss.vm.$options.name).toBe('Child') // => still Child
 ```
 
-这种行为的原因是 `RootComponent` 和 `ChildComponent` 共享相同的 DOM 节点，并且每个唯一的 DOM 节点只包含第一个匹配的组件。
+这种行为的原因是 `RootComponent` 和 `ChildComponent` 共享相同的 DOM 节点，并且每个唯一的 DOM 节点只返回一个组件：在已挂载组件的根元素上，返回的是在根部渲染的组件 (此处为 `ChildComponent`)，在其他位置返回的是第一个匹配的组件。
 :::
 
 :::info 使用 CSS 选择器时的 WrapperLike 类型
