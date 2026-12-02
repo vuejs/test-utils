@@ -1,0 +1,572 @@
+import { afterEach, assert, describe, expect, test } from 'vitest'
+import * as Vue from 'vue'
+import {
+  KeepAlive,
+  type Plugin,
+  Suspense,
+  defineComponent,
+  h,
+  nextTick,
+  ref
+} from 'vue'
+import { VueWrapper, enableAutoUnmount, flushPromises, mount } from '../../src'
+import ConditionalRoot from './ConditionalRoot.vue'
+import Counter from './Counter.vue'
+import DiscoveryParent from './DiscoveryParent.vue'
+import DiscoveryScopes from './DiscoveryScopes.vue'
+import RecursiveRoot from './RecursiveRoot.vue'
+
+const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
+
+describe('Vapor component discovery', () => {
+  enableAutoUnmount(afterEach)
+
+  test('matches a component definition, not a copy with the same name', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+
+    // The copy has the same name and setup function, but a different identity.
+    expect(root.findComponent({ ...Counter }).exists()).toBe(false)
+    expect(root.findComponent(Counter).exists()).toBe(true)
+  })
+
+  test('scopes DOM queries to the matched child', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+    const child = root.findComponent(Counter)
+
+    // The parent output and the other counter are outside this child's roots.
+    expect(child.element).toBe(root.get('[aria-label="first"]').element)
+    expect(child.find('output').exists()).toBe(false)
+    expect(child.find('[aria-label="second"]').exists()).toBe(false)
+  })
+
+  test('exposes only the matched child’s live bindings', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+    const child = root.findComponent(Counter)
+
+    // Writing the exposed ref updates this counter, not its same-type sibling.
+    expect(child.vm).toEqual({ count: 0 })
+    child.vm.count = 1
+    await nextTick()
+    expect(child.get('button').text()).toBe('first:1')
+    expect(root.get('[aria-label="second"]').text()).toBe('second:0')
+  })
+
+  test('keeps the first mounted match after a keyed move', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+
+    // Moving the existing instances changes DOM order, not mount order.
+    await root.setProps({ ids: ['second', 'first'] })
+    expect(root.get('section').text()).toBe('second:0')
+    expect(root.findComponent(Counter).text()).toBe('first:0')
+  })
+
+  test('finds the surviving sibling after the first match is removed', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+    const child = root.findComponent(Counter)
+
+    // Removing the first instance invalidates its wrapper, not the lookup.
+    await root.setProps({ ids: ['second'] })
+    expect(child.exists()).toBe(false)
+    expect(child.find('button').exists()).toBe(false)
+    expect(root.findComponent(Counter).text()).toBe('second:0')
+  })
+
+  test('gets the first mounted match after a keyed move', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+
+    // The first match is now the second counter in DOM order.
+    await root.setProps({ ids: ['second', 'first'] })
+    expect(root.getComponent(Counter).text()).toBe('first:0')
+  })
+
+  test('throws with the mount HTML when getComponent finds no match', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [] }
+    })
+
+    // A valid selector with no match throws from getComponent itself.
+    expect(() => root.getComponent(Counter)).toThrow(
+      /Unable to get specified component within: [\s\S]*<output>outside the child<\/output>/
+    )
+  })
+
+  test('lists all live matches in mount order after a keyed move', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second', 'removed'] }
+    })
+
+    // Moving instances does not reorder matches; a removed instance disappears.
+    await root.setProps({ ids: ['second', 'first'] })
+    expect(root.findAllComponents(Counter).map(child => child.text())).toEqual([
+      'first:0',
+      'second:0'
+    ])
+  })
+
+  test('returns an empty list for a definition with no matches', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+
+    // A same-name copy is a valid selector, but does not match by identity.
+    expect(root.findAllComponents({ ...Counter })).toEqual([])
+  })
+
+  test('lists distinct descendants even when they share a DOM root', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: RecursiveRoot } }
+    })
+
+    // Both instances render the same span but expose their own depth.
+    const children = root.findAllComponents(RecursiveRoot)
+    expect(children.map(child => child.vm.depth).sort()).toEqual([0, 1])
+    for (const child of children) {
+      expect(child.element).toBe(root.get('span').element)
+    }
+  })
+
+  test('finds a nested instance but never the scope itself, even with a shared DOM root', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: RecursiveRoot } }
+    })
+    const parent = root
+      .findAllComponents(RecursiveRoot)
+      .find(child => child.vm.depth === 1)
+    assert(parent && !(parent instanceof VueWrapper))
+
+    // The recursive child and its parent both render the same span.
+    const leaf = parent.findComponent(RecursiveRoot)
+    assert(!(leaf instanceof VueWrapper))
+    expect(leaf.vm.depth).toBe(0)
+    expect(leaf.element).toBe(parent.element)
+    expect(leaf.findComponent(RecursiveRoot).exists()).toBe(false)
+  })
+
+  // <!-- <i>item</i> -->
+  const Item = defineComponent({ render: () => h('i', 'item') })
+  // <!-- <article><Item /><Counter label="through VDOM" /></article> -->
+  const Bridge = {
+    render: () => h('article', [h(Item), h(Counter, { label: 'through VDOM' })])
+  }
+
+  test('limits child lookups to its subtree across the interop boundary', () => {
+    const root = mount(DiscoveryScopes, {
+      experimentalVapor: true,
+      props: { showScope: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const scope = root.findComponent(DiscoveryParent)
+    assert(!(scope instanceof VueWrapper))
+
+    // The first app-wide counter is outside; the VDOM bridge also has a sibling match.
+    expect(root.findComponent(Counter).text()).toBe('outside:0')
+    expect(scope.findComponent(Counter).text()).toBe('inside:0')
+    expect(scope.findAllComponents(Counter).map(child => child.text())).toEqual(
+      ['inside:0', 'through VDOM:0']
+    )
+    expect(root.findAllComponents(Item)).toHaveLength(2)
+    expect(scope.getComponent(Item).text()).toBe('item')
+    expect(scope.findAllComponents(Item)).toHaveLength(1)
+  })
+
+  test('does not search a replacement subtree through a removed Vapor wrapper', async () => {
+    const root = mount(DiscoveryScopes, {
+      experimentalVapor: true,
+      props: { showScope: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const removed = root.findComponent(DiscoveryParent)
+    assert(!(removed instanceof VueWrapper))
+    await root.setProps({ showScope: false })
+    await root.setProps({ showScope: true })
+
+    const replacement = root.findComponent(DiscoveryParent)
+    assert(!(replacement instanceof VueWrapper))
+    expect(replacement.findComponent(Counter).exists()).toBe(true)
+    expect(removed.findComponent(Counter).exists()).toBe(false)
+    expect(removed.findAllComponents(Counter)).toEqual([])
+    expect(() => removed.getComponent(Counter)).toThrow(
+      'Unable to get specified component'
+    )
+  })
+
+  test('leaves mount controls on the root wrapper', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+    const child = root.findComponent(Counter)
+
+    // The method shapes match VueWrapper, but a child cannot control the mount.
+    expect(() => child.setProps({ label: 'changed' })).toThrow(
+      'You can only use setProps on your mounted component'
+    )
+    expect(() => child.unmount()).toThrow(
+      'wrapper.unmount() can only be called by the root wrapper'
+    )
+    expect(root.exists()).toBe(true)
+    expect(child.text()).toBe('first:0')
+  })
+
+  test('rejects unsupported child APIs explicitly rather than omitting methods', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+    const child = root.getComponent(Counter)
+
+    expect(() => child.props('label')).toThrow(
+      'props is not supported for Vapor'
+    )
+    expect(() => child.emit('change', 1)).toThrow(
+      'emit is not supported for Vapor'
+    )
+    expect(() => child.emitted('change')).toThrow(
+      'emitted is not supported for Vapor child components'
+    )
+    expect(() => child.setData({ count: 2 })).toThrow(
+      'setData is not supported for Vapor'
+    )
+    expect(() => child.setValue(2, 'count')).toThrow(
+      'Use a DOM wrapper to setValue'
+    )
+    expect(child.vm.count).toBe(0)
+  })
+
+  test('clears matches when the mount is unmounted', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+    const child = root.findComponent(Counter)
+
+    // Unmount invalidates existing child wrappers and clears future lookups.
+    root.unmount()
+    expect(child.exists()).toBe(false)
+    expect(root.findComponent(Counter).exists()).toBe(false)
+  })
+
+  test('does not match a child from a different app', () => {
+    const first = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+    const second = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [] }
+    })
+
+    // The first app has a counter, but the second app does not.
+    expect(first.findComponent(Counter).exists()).toBe(true)
+    expect(second.findComponent(Counter).exists()).toBe(false)
+  })
+
+  test('finds and removes a Vapor child across a VDOM bridge', async () => {
+    // <!-- <article><Counter label="mixed" /></article> -->
+    const Bridge = {
+      render: () => h('article', [h(Counter, { label: 'mixed' })])
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    // The counter has a VDOM parent but still belongs to this Vapor app.
+    const child = root.findComponent(Counter)
+    expect(child.element).toBe(root.get('article section').element)
+    await root.setProps({ mixed: false })
+    expect(child.exists()).toBe(false)
+  })
+
+  test('returns a VueWrapper for a VDOM child of a native Vapor root', () => {
+    // <!-- <article>{{ label }}</article> -->
+    const Bridge = defineComponent({
+      name: 'Bridge',
+      props: { label: { type: String, default: 'mixed' } },
+      render() {
+        return h('article', this.label)
+      }
+    })
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    // A same-name copy does not match; the actual child exposes VDOM props.
+    expect(root.findComponent({ ...Bridge }).exists()).toBe(false)
+    const child = root.getComponent(Bridge)
+    expect(child.props('label')).toBe('mixed')
+    expect(child.element).toBe(root.get('article').element)
+  })
+
+  test('returns a DOM wrapper for a functional VDOM child', () => {
+    // <!-- <article>functional</article> -->
+    const Bridge = () => h('article', 'functional')
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    // There is no public component instance for the functional child.
+    const child = root.getComponent(Bridge)
+    expect(child.element).toBe(root.get('article').element)
+    expect(child).not.toHaveProperty('vm')
+  })
+
+  test('lists VDOM matches only while their Vapor branch is mounted', async () => {
+    // <!-- <span>{{ label }}</span> -->
+    const Item = defineComponent({
+      props: { label: String },
+      render() {
+        return h('span', this.label)
+      }
+    })
+    // <!-- <article><Item label="one" /><Item label="two" /></article> -->
+    const Bridge = {
+      render: () =>
+        h('article', [h(Item, { label: 'one' }), h(Item, { label: 'two' })])
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    // An interop subtree can hold multiple live instances of one definition.
+    const items = root.findAllComponents(Item)
+    expect(items.map(item => item.props('label'))).toEqual(['one', 'two'])
+    await root.setProps({ mixed: false })
+    expect(items.map(item => item.exists())).toEqual([false, false])
+    expect(root.findAllComponents(Item)).toEqual([])
+  })
+
+  test('excludes cached branches and their descendants until reactivation', async () => {
+    const shown = ref(true)
+    // <!-- <span>{{ label }}</span> -->
+    const Item = defineComponent({
+      props: { label: String },
+      render() {
+        return h('span', this.label)
+      }
+    })
+    // <!-- <article><Item label="cached" /><Counter label="counter" /></article> -->
+    const Cached = {
+      render: () =>
+        h('article', [
+          h(Item, { label: 'cached' }),
+          h(Counter, { label: 'counter' })
+        ])
+    }
+    /*
+    <!--
+    <div>
+      <KeepAlive><Cached v-if="shown" /></KeepAlive>
+      <Item label="active" />
+    </div>
+    -->
+    */
+    const Bridge = {
+      render: () =>
+        h('div', [
+          h(KeepAlive, null, {
+            default: () => (shown.value ? h(Cached) : null)
+          }),
+          h(Item, { label: 'active' })
+        ])
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const counter = root.getComponent(Counter)
+    counter.vm.count = 7
+    expect(root.findComponent(Item).props('label')).toBe('cached')
+
+    shown.value = false
+    await nextTick()
+    // Only the cached root is marked deactivated; its VDOM and Vapor
+    // descendants must also disappear from discovery, but not from the cache.
+    expect(root.find('article').exists()).toBe(false)
+    expect(root.findComponent(Cached).exists()).toBe(false)
+    expect(root.findComponent(Counter).exists()).toBe(false)
+    expect(() => root.getComponent(Counter)).toThrow(
+      'Unable to get specified component'
+    )
+    expect(root.findAllComponents(Counter)).toEqual([])
+    expect(root.getComponent(Item).props('label')).toBe('active')
+    expect(
+      root.findAllComponents(Item).map(item => item.props('label'))
+    ).toEqual(['active'])
+
+    shown.value = true
+    await nextTick()
+    expect(root.getComponent(Counter).vm).toBe(counter.vm)
+    expect(root.getComponent(Counter).vm.count).toBe(7)
+    expect(
+      root.findAllComponents(Item).map(item => item.props('label'))
+    ).toEqual(['cached', 'active'])
+  })
+
+  test.each(['fallback', 'previous branch'])(
+    'finds only the %s while Suspense is pending',
+    async active => {
+      const pending = ref(active === 'fallback')
+      let resolve!: () => void
+      const promise = new Promise<void>(done => (resolve = done))
+      // <!-- <span>{{ label }}</span> -->
+      const Item = defineComponent({
+        props: { label: String },
+        render() {
+          return h('span', this.label)
+        }
+      })
+      // <!-- <i>ready</i> (after async setup completes) -->
+      const Async = {
+        async setup() {
+          await promise
+          return () => h('i', 'ready')
+        }
+      }
+      /*
+    <!--
+    <Suspense>
+      <div v-if="pending"><Item label="content" /><Counter label="mixed" /><Async /></div>
+      <Item v-else label="previous branch" />
+      <template #fallback><Item label="fallback" /></template>
+    </Suspense>
+    -->
+    */
+      const Bridge = {
+        render: () =>
+          h(Suspense, null, {
+            default: () =>
+              pending.value
+                ? h('div', [
+                    h(Item, { label: 'content' }),
+                    h(Counter, { label: 'mixed' }),
+                    h(Async)
+                  ])
+                : h(Item, { label: 'previous branch' }),
+            fallback: () => h(Item, { label: 'fallback' })
+          })
+      }
+      const root = mount(DiscoveryParent, {
+        experimentalVapor: true,
+        props: { ids: [], mixed: true },
+        global: { plugins: [interop], components: { Bridge } }
+      })
+
+      pending.value = true
+      await nextTick()
+
+      // The content instance is mounted but only the active branch is discoverable.
+      expect(root.getComponent(Bridge).getComponent(Item).text()).toBe(active)
+      expect(root.findComponent(Item).text()).toBe(active)
+      expect(root.findAllComponents(Item).map(item => item.text())).toEqual([
+        active
+      ])
+      expect(root.findComponent(Counter).exists()).toBe(false)
+
+      resolve()
+      await flushPromises()
+      expect(root.getComponent(Item).text()).toBe('content')
+      expect(root.getComponent(Counter).text()).toBe('mixed:0')
+      expect(root.findAllComponents(Item).map(item => item.text())).toEqual([
+        'content'
+      ])
+    }
+  )
+
+  test('returns a VDOM wrapper when rendering is inherited', () => {
+    // <!-- <article>inherited</article> -->
+    const Bridge = { extends: { render: () => h('article', 'inherited') } }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const child = root.getComponent(Bridge)
+    // Both possible wrappers have props(), so consumers need no shape check.
+    expect(child.props()).toEqual({})
+    expect(child.vm).toHaveProperty('$el', root.get('article').element)
+  })
+
+  test('records VDOM child emits without adding them to the Vapor root history', async () => {
+    // <!-- <button @click="$emit('select', 7)">select</button> -->
+    const Bridge = defineComponent({
+      emits: { select: (value: number) => typeof value === 'number' },
+      setup(_, { emit }) {
+        return () => h('button', { onClick: () => emit('select', 7) }, 'select')
+      }
+    })
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const child = root.findComponent(Bridge)
+
+    // The event belongs to the VDOM instance, not the native mount root.
+    await child.get('button').trigger('click')
+    expect(child.emitted('select')).toEqual([[7]])
+    expect(root.emitted('select')).toBeUndefined()
+
+    root.unmount()
+    expect(child.emitted('select')).toBeUndefined()
+  })
+
+  test('keeps reading the child’s roots as its conditional DOM changes', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], conditional: true, show: false }
+    })
+    const child = root.findComponent(ConditionalRoot)
+
+    // The button is replaced by an anchor without unmounting the component.
+    expect(child.find('button').exists()).toBe(false)
+    await root.setProps({ show: true })
+    expect(child.get('button').element).toBe(root.get('button').element)
+    await root.setProps({ show: false })
+    expect(child.find('button').exists()).toBe(false)
+    expect(child.exists()).toBe(true)
+  })
+
+  test('returns an empty vm for a child without exposed bindings', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], conditional: true, show: true }
+    })
+
+    // The child has props and an emit binding, but exposes neither.
+    expect(root.findComponent(ConditionalRoot).vm).toEqual({})
+  })
+})
