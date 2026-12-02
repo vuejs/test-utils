@@ -5,6 +5,7 @@
   prConcurrentLimit: 1,
   // auto-merge if build is OK
   automerge: true,
+  lockFileMaintenance: { enabled: true },
   packageRules: [
     // group vitest packages update
     {
