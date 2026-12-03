@@ -418,14 +418,36 @@ describe('trigger', () => {
     })
 
     it('only defines the properties the event rejects', async () => {
-      const wrapper = mount({ template: '<div />' })
+      const save = vi.fn((event: FocusEvent) => [
+        (event.relatedTarget as HTMLElement).tagName,
+        event.currentTarget
+      ])
+      const wrapper = mount({
+        template: '<div @focusout="save" />',
+        methods: { save }
+      })
 
-      await expect(
-        wrapper.trigger('focusout', {
-          relatedTarget: { tagName: 'BUTTON' },
-          currentTarget: {}
-        })
-      ).rejects.toThrow(TypeError)
+      await wrapper.trigger('focusout', {
+        relatedTarget: { tagName: 'BUTTON' },
+        currentTarget: {}
+      })
+
+      expect(save).toHaveReturnedWith(['BUTTON', wrapper.element])
+    })
+
+    it('passes read-only properties inherited from UIEvent and Event', async () => {
+      const events: UIEvent[] = []
+      const wrapper = mount({
+        template: '<button @click="save" @keydown="save" />',
+        methods: { save: (event: UIEvent) => events.push(event) }
+      })
+
+      await wrapper.trigger('click', { detail: 2, view: window })
+      await wrapper.trigger('keydown', { detail: 1, composed: true })
+
+      expect(events.map(event => event.detail)).toEqual([2, 1])
+      expect(events[0]!.view).toBe(window)
+      expect(events[1]!.composed).toBe(true)
     })
 
     it('still rejects a wrapper as relatedTarget', async () => {
