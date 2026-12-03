@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { DOMWrapper, mount } from '../src'
 import Hello from './components/Hello.vue'
 import ComponentWithoutName from './components/ComponentWithoutName.vue'
@@ -115,6 +115,33 @@ describe('findComponent', () => {
     expect(
       wrapper.findComponent({ name: 'component-without-name' }).exists()
     ).toBeTruthy()
+  })
+
+  it('sees setup state component alias changes after mount', async () => {
+    const First = defineComponent({
+      render: () => h('div', 'first')
+    })
+    const Second = defineComponent({
+      render: () => h('div', 'second')
+    })
+
+    const Parent = defineComponent({
+      setup() {
+        return { Active: First, tick: ref(0) }
+      },
+      render() {
+        return h('div', [String((this as any).tick), h((this as any).Active)])
+      }
+    })
+
+    const wrapper = mount(Parent)
+    expect(wrapper.findComponent({ name: 'Active' }).text()).toBe('first')
+
+    ;(wrapper.vm.$ as any).setupState.Active = Second
+    ;(wrapper.vm as any).tick++
+    await nextTick()
+
+    expect(wrapper.findComponent({ name: 'Active' }).text()).toBe('second')
   })
 
   it('finds root component', async () => {
