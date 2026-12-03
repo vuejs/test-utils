@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
-import { DOMWrapper, mount } from '../src'
+import { DOMWrapper, config, mount } from '../src'
 import Hello from './components/Hello.vue'
 import ComponentWithoutName from './components/ComponentWithoutName.vue'
 import ScriptSetupWithChildren from './components/ScriptSetupWithChildren.vue'
@@ -193,6 +193,22 @@ describe('findComponent', () => {
       const wrapper = mount(AppButton, { shallow: true })
 
       expect(wrapper.findComponent(LibButton).vm).not.toBe(wrapper.vm)
+    })
+
+    it('only wraps the component it returns', () => {
+      const wrapper = mount(() => h('div', [h(AppButton), h(AppButton)]))
+      const wrapped: unknown[] = []
+      config.plugins.VueWrapper.install(found => {
+        wrapped.push(found.vm)
+        return {}
+      })
+
+      try {
+        const found = wrapper.findComponent(LibButton)
+        expect(wrapped).toEqual([found.vm])
+      } finally {
+        config.plugins.VueWrapper.reset()
+      }
     })
   })
 
