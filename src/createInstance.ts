@@ -23,7 +23,8 @@ import {
   withCtx
 } from 'vue'
 
-import type { MountingOptions, Slot } from './types'
+import type { GlobalMountOptions, MountingOptions, Slot } from './types'
+import { config } from './config'
 import {
   getComponentsFromStubs,
   getDirectivesFromStubs,
@@ -127,6 +128,41 @@ function validateVaporMountOptions(
   }
 }
 
+// Stubs installed by Test Utils itself, not by users: no warning for these.
+const DEFAULT_CONFIG_STUBS = new Set(['transition', 'transition-group'])
+
+// Lists user-set config.global defaults that Vapor mounts skip.
+export function getIgnoredVaporGlobalDefaults(
+  configGlobal: GlobalMountOptions
+): string[] {
+  const stubs = configGlobal.stubs ?? {}
+  const stubEntries = Array.isArray(stubs)
+    ? stubs.map(name => [name, true] as const)
+    : Object.entries(stubs)
+  return [
+    configGlobal.mixins?.length && 'mixins',
+    Object.keys(configGlobal.mocks ?? {}).length && 'mocks',
+    stubEntries.some(
+      ([name, stub]) =>
+        stub && !(stub === true && DEFAULT_CONFIG_STUBS.has(name))
+    ) && 'stubs',
+    configGlobal.renderStubDefaultSlot && 'renderStubDefaultSlot'
+  ].filter((key): key is string => typeof key === 'string')
+}
+
+let hasWarnedIgnoredVaporGlobalDefaults = false
+
+// Shared setup files often set these for VDOM tests; say so once, not per mount.
+function warnIgnoredVaporGlobalDefaults() {
+  if (hasWarnedIgnoredVaporGlobalDefaults) return
+  const ignored = getIgnoredVaporGlobalDefaults(config.global)
+  if (!ignored.length) return
+  hasWarnedIgnoredVaporGlobalDefaults = true
+  console.warn(
+    `Vapor mounting ignores VDOM-only defaults set in config.global: ${ignored.join(', ')}. They still apply to VDOM mounts.`
+  )
+}
+
 function createVaporInstance(
   originalComponent: ConcreteComponent,
   options: MountingOptions<any> & Record<string, any>
@@ -152,6 +188,7 @@ function createVaporInstance(
     throw new Error(
       'experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp'
     )
+  warnIgnoredVaporGlobalDefaults()
 
   const props = createMountProps(options)
   // As in a compiled v-bind="props", one dynamic source tracks both new keys

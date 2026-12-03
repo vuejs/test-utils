@@ -88,7 +88,8 @@ mounting-option slots/data/mixins/mocks and SSR are also unsupported.
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
 in `config.global` for VDOM tests (mocks, mixins, stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
-defaults for VDOM mounts; passing them explicitly to `mount()` throws.
+defaults for VDOM mounts; passing them explicitly to `mount()` throws. The first
+Vapor mount that ignores such defaults logs a one-time warning listing them.
 Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
 mounts. Existing VDOM mounting remains compatible with Vue 3.5.
 
