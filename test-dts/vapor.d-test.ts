@@ -233,3 +233,50 @@ mount(Component, {
 
 // @ts-expect-error Vapor directives require explicit opt-in.
 mount(Component, { global: { directives: { vapor: vaporDirective } } })
+
+// Without experimentalVapor, an invalid option is reported on the option
+// itself and the call keeps the VDOM wrapper type.
+const wrongProp = mount(Component, {
+  props: {
+    // @ts-expect-error label is a string.
+    label: 1
+  }
+})
+expectType<string>(wrongProp.vm.label)
+const wrongStubs = mount(Component, {
+  props: { label: 'test' },
+  global: {
+    // @ts-expect-error stubs is not a number.
+    stubs: 1
+  }
+})
+expectType<string>(wrongStubs.vm.label)
+const wrongAttachTo = mount(Component, {
+  props: { label: 'test' },
+  // @ts-expect-error attachTo is not a number.
+  attachTo: 42
+})
+expectType<string>(wrongAttachTo.vm.label)
+expectType<string>(mount(Component, {} as any).vm.label)
+
+// With experimentalVapor, unsupported options are reported on the option too.
+mount(Component, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  // @ts-expect-error Vapor does not support slots passed to mount().
+  slots: { default: 'slot' }
+})
+mount(Component, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  global: {
+    // @ts-expect-error Vapor does not support stubs.
+    stubs: { Child: true }
+  }
+})
+mount(Component, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  // @ts-expect-error Vapor does not support shallow mounting.
+  shallow: true
+})
