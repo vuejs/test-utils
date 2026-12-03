@@ -157,6 +157,29 @@ describe('findComponent', () => {
     )
   })
 
+  it('prefers the exact definition when a same-named wrapper renders it at the root', () => {
+    // A wrapper SFC often shares the name of the library component it wraps
+    // (e.g. a local `Button.vue` wrapping PrimeVue's `Button`, both named
+    // "Button"). findComponent(<definition>) must return the library
+    // component instance, not the name-matched wrapper itself.
+    const LibButton = defineComponent({
+      name: 'Button',
+      props: { unstyled: Boolean },
+      render: () => h('button')
+    })
+    // what `<script setup>` in Button.vue compiles to
+    const AppButton = defineComponent({
+      __name: 'Button',
+      setup() {
+        return () => h(LibButton, { unstyled: true })
+      }
+    })
+    const wrapper = mount(AppButton)
+
+    expect((wrapper.findComponent(LibButton).vm as any).unstyled).toBe(true)
+    expect(wrapper.findAllComponents(LibButton)).toHaveLength(1)
+  })
+
   it('finds root component when recursion is used', async () => {
     const Comp = defineComponent({
       props: ['depth'],

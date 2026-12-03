@@ -194,10 +194,23 @@ export default abstract class BaseWrapper<
       this.element.contains(currentComponent.vnode.el as Node)
     ) {
       // Only CSS selectors can resolve to the component rendered at the root.
-      const component =
+      let component =
         typeof selector === 'string'
           ? (currentComponent.subTree.component ?? currentComponent)
           : currentComponent
+      // An exact definition match beats a name match: when the root vnode
+      // only matched because a wrapper shares the selector's name (a local
+      // `Button.vue` wrapping a library `Button`), return the component the
+      // wrapper actually renders.
+      const renderedComponent = currentComponent.subTree.component
+      if (
+        typeof selector !== 'string' &&
+        renderedComponent &&
+        renderedComponent !== currentComponent &&
+        renderedComponent.type === selector
+      ) {
+        component = renderedComponent
+      }
       return createVdomChildWrapper(component)
     }
 
