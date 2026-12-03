@@ -28,7 +28,11 @@ import { createWrapperError } from './errorWrapper'
 import { isElementVisible } from './utils/isElementVisible'
 import { isElement } from './utils/isElement'
 import type { DOMWrapper } from './domWrapper'
-import { createDOMWrapper, createVueWrapper } from './wrapperFactory'
+import {
+  createDOMWrapper,
+  createVdomChildWrapper,
+  createVueWrapper
+} from './wrapperFactory'
 import { stringifyNode } from './utils/stringifyNode'
 import type { HTMLBeautifyOptions } from 'js-beautify'
 import beautify from 'js-beautify'
@@ -194,9 +198,7 @@ export default abstract class BaseWrapper<
         typeof selector === 'string'
           ? (currentComponent.subTree.component ?? currentComponent)
           : currentComponent
-      return component.proxy
-        ? createVueWrapper(null, component.proxy)
-        : createDOMWrapper(component.vnode.el as Element, component.subTree)
+      return createVdomChildWrapper(component)
     }
 
     const [result] = this.findAllComponents(selector)
@@ -240,11 +242,7 @@ export default abstract class BaseWrapper<
 
     const results = find(currentComponent.subTree, selector)
 
-    return results.map(c =>
-      c.proxy
-        ? createVueWrapper(null, c.proxy)
-        : createDOMWrapper(c.vnode.el as Element, c.subTree as VNode)
-    )
+    return results.map(createVdomChildWrapper)
   }
   abstract setValue(value?: any): Promise<void>
 
