@@ -3,7 +3,7 @@ import { nextTick, proxyRefs, unref } from 'vue'
 
 import { config } from './config'
 import type { EmittedArgs, EmittedEventName } from './types'
-import type { VueNode } from './types'
+import type { VueElement, VueNode } from './types'
 import { hasSetupState, mergeDeep } from './utils'
 import { getRootNodes } from './utils/getRootNodes'
 import {
@@ -177,7 +177,7 @@ export class VueWrapper<
   private getRootElement(subTree: VNode): T['$el'] {
     // A fragment has no single root element; use the wrapper's DOM parent.
     if (subTree.shapeFlag === ShapeFlags.ARRAY_CHILDREN) {
-      return this.vm.$el.parentElement
+      return this.parentElement
     }
     if (subTree.suspense?.activeBranch) {
       return this.getRootElement(subTree.suspense.activeBranch)
@@ -187,10 +187,16 @@ export class VueWrapper<
         return this.getRootElement(subTree.component.subTree)
       }
       if (subTree.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
-        return this.vm.$el.parentElement
+        return this.parentElement
       }
     }
     return this.vm.$el
+  }
+
+  // Not part of the public API, but @testing-library/vue reads it to unwrap
+  // the container that mount() creates.
+  private get parentElement(): VueElement {
+    return this.vm.$el.parentElement
   }
 
   protected getRootNodes(): VueNode[] {
