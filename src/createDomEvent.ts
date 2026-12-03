@@ -205,7 +205,9 @@ function createDOMEvent(
         propertyDescriptor && propertyDescriptor.set === undefined
       )
       if (canSetProperty) {
-        event[key] = options[key]
+        // unlike an assignment, `Reflect.set` does not throw on read-only
+        // properties inherited from `UIEvent` or `Event`, like `detail`
+        Reflect.set(event, key, options[key])
       }
     })
   }
