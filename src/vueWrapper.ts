@@ -2,8 +2,8 @@ import type { App, ComponentPublicInstance, VNode } from 'vue'
 import { nextTick, proxyRefs, unref } from 'vue'
 
 import { config } from './config'
-import type { VueElement, VueNode } from './types'
 import type { EmittedArgs, EmittedEventName } from './types'
+import type { VueNode } from './types'
 import { hasSetupState, mergeDeep } from './utils'
 import { getRootNodes } from './utils/getRootNodes'
 import {
@@ -174,44 +174,27 @@ export class VueWrapper<
     config.plugins.VueWrapper.extend(this)
   }
 
-  private get hasMultipleRoots(): boolean {
-    // Recursive check subtree for nested root elements
-    // <template>
-    //   <WithMultipleRoots />
-    // </template>
-    const checkTree = (subTree: VNode): boolean => {
-      // if the subtree is an array of children, we have multiple root nodes
-      if (subTree.shapeFlag === ShapeFlags.ARRAY_CHILDREN) return true
-      if (subTree.suspense?.activeBranch) {
-        return checkTree(subTree.suspense.activeBranch)
-      }
-      if (
-        subTree.shapeFlag & ShapeFlags.STATEFUL_COMPONENT ||
-        subTree.shapeFlag & ShapeFlags.FUNCTIONAL_COMPONENT
-      ) {
-        // We are rendering other component, check it's tree instead
-        if (subTree.component?.subTree) {
-          return checkTree(subTree.component.subTree)
-        }
-
-        // Component has multiple children
-        if (subTree.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
-          return true
-        }
-      }
-
-      return false
+  private getRootElement(subTree: VNode): T['$el'] {
+    // A fragment has no single root element; use the wrapper's DOM parent.
+    if (subTree.shapeFlag === ShapeFlags.ARRAY_CHILDREN) {
+      return this.vm.$el.parentElement
     }
-
-    return checkTree(this.vm.$.subTree)
+    if (subTree.suspense?.activeBranch) {
+      return this.getRootElement(subTree.suspense.activeBranch)
+    }
+    if (subTree.shapeFlag & ShapeFlags.COMPONENT) {
+      if (subTree.component?.subTree) {
+        return this.getRootElement(subTree.component.subTree)
+      }
+      if (subTree.shapeFlag & ShapeFlags.ARRAY_CHILDREN) {
+        return this.vm.$el.parentElement
+      }
+    }
+    return this.vm.$el
   }
 
   protected getRootNodes(): VueNode[] {
     return getRootNodes(this.vm.$.vnode)
-  }
-
-  private get parentElement(): VueElement {
-    return this.vm.$el.parentElement
   }
 
   getCurrentComponent() {
@@ -223,8 +206,7 @@ export class VueWrapper<
   }
 
   get element(): T['$el'] {
-    // if the component has multiple root elements, we use the parent's element
-    return this.hasMultipleRoots ? this.parentElement : this.vm.$el
+    return this.getRootElement(this.vm.$.subTree)
   }
 
   get vm(): T {
