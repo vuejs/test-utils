@@ -1273,7 +1273,7 @@ const childByCss = wrapper.findComponent('.child')
 expect(childByCss.vm.$options.name).toBe('Child') // => still Child
 ```
 
-The reason for such behavior is that `RootComponent` and `ChildComponent` are sharing same DOM node and only one component is returned for each unique DOM node: on the root element of the mounted component, it is the component rendered at the root (here `ChildComponent`), elsewhere it is the first matching component.
+The reason for such behavior is that `RootComponent` and `ChildComponent` are sharing same DOM node and only one component is returned for each unique DOM node: on the root element of the wrapper you're searching from, it is the component rendered at the root (here `ChildComponent`), elsewhere it is the first matching component.
 :::
 
 :::info WrapperLike type when using CSS selector

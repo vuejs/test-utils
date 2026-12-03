@@ -1219,7 +1219,7 @@ const childByCss = wrapper.findComponent('.child');
 expect(childByCss.vm.$options.name).toBe('Child'); // => toujours Child
 ```
 
-La raison de ce comportement est que `RootComponent` et `ChildComponent` partagent le même nœud DOM et qu'un seul composant est retourné pour chaque nœud DOM unique&nbsp;: sur l'élément racine du composant monté, c'est le composant rendu à la racine (ici `ChildComponent`), ailleurs c'est le premier composant correspondant.
+La raison de ce comportement est que `RootComponent` et `ChildComponent` partagent le même nœud DOM et qu'un seul composant est retourné pour chaque nœud DOM unique&nbsp;: sur l'élément racine du wrapper à partir duquel vous cherchez, c'est le composant rendu à la racine (ici `ChildComponent`), ailleurs c'est le premier composant correspondant.
 :::
 
 :::info Type WrapperLike en utilisant un sélecteur CSS
