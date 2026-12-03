@@ -76,29 +76,32 @@ export type MountComponent<T> = T extends
       >
     : DefineComponent
 
+// A single signature instead of a separate Vapor overload, so that an invalid
+// option is reported on the option itself, not as "No overload matches this
+// call". `V` is inferred from `experimentalVapor`; `false extends V` keeps
+// `any` options on the VDOM wrapper.
 export function mount<
   T,
   C = MountComponent<T>,
-  P extends ComponentProps<C> = ComponentProps<C>
->(
-  originalComponent: T,
-  options: VaporMountingOptions<P> & { props?: P | null }
-): VaporWrapper<VaporExposed<C>, ComponentProps<C>>
-export function mount<
-  T,
-  C = MountComponent<T>,
-  P extends ComponentProps<C> = ComponentProps<C>
+  P extends ComponentProps<C> = ComponentProps<C>,
+  V extends boolean = false
 >(
   originalComponent: T,
   // the bare `P` lets TypeScript infer a union of props objects as a whole
-  options?: ComponentMountingOptions<C, P> & { props?: P | null }
-): VueWrapper<
-  ComponentProps<C> & ComponentData<C> & ComponentExposed<C>,
-  ComponentPublicInstance<
-    ComponentProps<C>,
-    ComponentData<C> & ComponentExposed<C> & Omit<P, keyof ComponentProps<C>>
-  >
->
+  options?: (false extends V
+    ? ComponentMountingOptions<C, P>
+    : VaporMountingOptions<P>) & { experimentalVapor?: V; props?: P | null }
+): false extends V
+  ? VueWrapper<
+      ComponentProps<C> & ComponentData<C> & ComponentExposed<C>,
+      ComponentPublicInstance<
+        ComponentProps<C>,
+        ComponentData<C> &
+          ComponentExposed<C> &
+          Omit<P, keyof ComponentProps<C>>
+      >
+    >
+  : VaporWrapper<VaporExposed<C>, ComponentProps<C>>
 
 // implementation
 export function mount(
