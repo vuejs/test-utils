@@ -1213,13 +1213,13 @@ const RootComponent = {
   template: '<child-component class="root" />',
 };
 const wrapper = mount(RootComponent);
-const rootByCss = wrapper.findComponent('.root'); // => trouve Root
-expect(rootByCss.vm.$options.name).toBe('Root');
+const rootByCss = wrapper.findComponent('.root'); // => trouve Child
+expect(rootByCss.vm.$options.name).toBe('Child');
 const childByCss = wrapper.findComponent('.child');
-expect(childByCss.vm.$options.name).toBe('Root'); // => toujours Root
+expect(childByCss.vm.$options.name).toBe('Child'); // => toujours Child
 ```
 
-La raison de ce comportement est que `RootComponent` et `ChildComponent` partagent le même nœud DOM et que seul le premier composant correspondant est inclus pour chaque nœud DOM unique.
+La raison de ce comportement est que `RootComponent` et `ChildComponent` partagent le même nœud DOM et qu'un seul composant est retourné pour chaque nœud DOM unique&nbsp;: sur l'élément racine du wrapper à partir duquel vous cherchez, c'est le composant rendu à la racine (ici `ChildComponent`), ailleurs c'est le premier composant correspondant.
 :::
 
 :::info Type WrapperLike en utilisant un sélecteur CSS
