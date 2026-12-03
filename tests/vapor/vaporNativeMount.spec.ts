@@ -569,9 +569,9 @@ describe('Vapor native mount', () => {
 
     test('rejects a data override at mount time', () => {
       expect(() =>
-        // @ts-expect-error Vapor roots do not accept Options API data overrides.
         mount(ExposedCounter, {
           experimentalVapor: true,
+          // @ts-expect-error Vapor roots do not accept Options API data overrides.
           data: () => ({ count: 5 })
         })
       ).toThrow('does not support: data')
