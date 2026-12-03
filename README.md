@@ -94,6 +94,10 @@ mounts. Existing VDOM mounting remains compatible with Vue 3.5.
 
 Vapor is only included in Vue's ESM builds. In jsdom or happy-dom, Vitest loads
 the Node (CommonJS) builds of Vue and Test Utils, which have no Vapor support.
+Importing a Vapor SFC then fails before Test Utils runs with
+`TypeError: defineVaporComponent is not a function`. If only Test Utils still
+loads its CommonJS build, `mount()` throws
+`experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp`.
 Point Vitest to the ESM builds instead:
 
 ```ts
