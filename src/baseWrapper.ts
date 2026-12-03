@@ -23,7 +23,7 @@ import type {
   VueNode
 } from './types'
 import type WrapperLike from './interfaces/wrapperLike'
-import { find, matches } from './utils/find'
+import { find, matches, matchesDefinition } from './utils/find'
 import { createWrapperError } from './errorWrapper'
 import { isElementVisible } from './utils/isElementVisible'
 import { isElement } from './utils/isElement'
@@ -36,6 +36,9 @@ import {
 import { stringifyNode } from './utils/stringifyNode'
 import type { HTMLBeautifyOptions } from 'js-beautify'
 import beautify from 'js-beautify'
+
+// the component instance each wrapper returned by findAllComponents wraps
+const foundInstances = new WeakMap<WrapperLike, ComponentInternalInstance>()
 
 export default abstract class BaseWrapper<
   ElementType extends Node
@@ -189,6 +192,7 @@ export default abstract class BaseWrapper<
       }
     }
 
+    let rootResult: WrapperLike | undefined
     if (
       matches(currentComponent.vnode, selector) &&
       this.element.contains(currentComponent.vnode.el as Node)
@@ -198,11 +202,27 @@ export default abstract class BaseWrapper<
         typeof selector === 'string'
           ? (currentComponent.subTree.component ?? currentComponent)
           : currentComponent
-      return createVdomChildWrapper(component)
+      rootResult = createVdomChildWrapper(component)
+      // a component rendered from the selector wins over one sharing its name
+      if (
+        typeof selector === 'string' ||
+        matchesDefinition(component.vnode, selector) ||
+        !find(currentComponent.subTree, selector).some(c =>
+          matchesDefinition(c.vnode, selector)
+        )
+      ) {
+        return rootResult
+      }
     }
 
-    const [result] = this.findAllComponents(selector)
-    return result ?? createWrapperError('VueWrapper')
+    const results = this.findAllComponents(selector)
+    const instance = results.find(result => {
+      const found = foundInstances.get(result)
+      return !!found && matchesDefinition(found.vnode, selector)
+    })
+    return (
+      instance ?? rootResult ?? results[0] ?? createWrapperError('VueWrapper')
+    )
   }
 
   findAllComponents<T extends never>(selector: string): WrapperLike[]
@@ -242,7 +262,11 @@ export default abstract class BaseWrapper<
 
     const results = find(currentComponent.subTree, selector)
 
-    return results.map(createVdomChildWrapper)
+    return results.map(c => {
+      const wrapper = createVdomChildWrapper(c)
+      foundInstances.set(wrapper, c)
+      return wrapper
+    })
   }
   abstract setValue(value?: any): Promise<void>
 

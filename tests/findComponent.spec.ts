@@ -157,6 +157,45 @@ describe('findComponent', () => {
     )
   })
 
+  describe('a component wrapping another one with the same name', () => {
+    const LibButton = defineComponent({
+      name: 'Button',
+      props: { unstyled: Boolean },
+      render: () => h('button')
+    })
+    // like a Button.vue using <script setup>, named after its file
+    const AppButton = defineComponent({
+      __name: 'Button',
+      setup: () => () => h(LibButton, { unstyled: true })
+    })
+
+    it('finds the wrapped component rendered at the root', () => {
+      const wrapper = mount(AppButton)
+
+      expect(wrapper.findComponent(LibButton).props('unstyled')).toBe(true)
+      expect(wrapper.getComponent(LibButton).props('unstyled')).toBe(true)
+      expect(wrapper.findComponent({ name: 'Button' }).vm).toBe(wrapper.vm)
+    })
+
+    it('finds the wrapped component rendered deeper', () => {
+      const wrapper = mount(() => h('div', [h(AppButton)]))
+
+      expect(wrapper.findComponent(LibButton).props('unstyled')).toBe(true)
+      expect(
+        wrapper
+          .findComponent(AppButton)
+          .findComponent(LibButton)
+          .props('unstyled')
+      ).toBe(true)
+    })
+
+    it('finds the stub of the wrapped component', () => {
+      const wrapper = mount(AppButton, { shallow: true })
+
+      expect(wrapper.findComponent(LibButton).vm).not.toBe(wrapper.vm)
+    })
+  })
+
   it('finds root component when recursion is used', async () => {
     const Comp = defineComponent({
       props: ['depth'],
