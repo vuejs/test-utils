@@ -1,4 +1,9 @@
-import type { App, ComponentPublicInstance, VNode } from 'vue'
+import type {
+  App,
+  ComponentInternalInstance,
+  ComponentPublicInstance,
+  VNode
+} from 'vue'
 import type { DOMWrapper as DOMWrapperType } from './domWrapper'
 import type { VueWrapper as VueWrapperType } from './vueWrapper'
 
@@ -41,3 +46,11 @@ export const createDOMWrapper: DOMWrapperFactory = (element, subTree) =>
   factories[WrapperType.DOMWrapper]!(element, subTree)
 export const createVueWrapper: VueWrapperFactory = (app, vm, setProps) =>
   factories[WrapperType.VueWrapper]!(app, vm, setProps)
+
+export function createVdomChildWrapper(component: ComponentInternalInstance) {
+  const { proxy, vnode, subTree } = component
+  if (proxy) return createVueWrapper(null, proxy)
+
+  // Functional components have rendered DOM but no public instance.
+  return createDOMWrapper(vnode.el as Element, subTree)
+}
