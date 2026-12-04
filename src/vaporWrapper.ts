@@ -4,7 +4,6 @@ import {
   type ComponentPublicInstance,
   type CreateComponentPublicInstance,
   type ExtractPropTypes,
-  type FunctionalComponent,
   type VNode,
   nextTick,
   proxyRefs
@@ -109,7 +108,7 @@ type DiscoveryWrapper<C> = C extends { __vapor: true }
   ? VaporMatch<C>
   : C extends new (...args: any[]) => infer Instance
     ? ConstructorMatch<C, Instance>
-    : C extends FunctionalComponent<any>
+    : C extends (...args: any[]) => any
       ? CallableMatch<C, ReturnType<C>>
       : OptionsMatch<C>
 
@@ -318,8 +317,10 @@ export class VaporChildWrapper<
   ): EmittedArgs<Props, N>[] | undefined
   emitted<T = unknown>(): Record<string, T[]>
   emitted<T = unknown[]>(eventName: string): T[] | undefined
-  emitted(_eventName?: string): never {
-    throw new Error('emitted is not supported for Vapor child components')
+  emitted<T = unknown>(
+    eventName?: string
+  ): Record<string, T[]> | T[] | undefined {
+    return emittedVapor<T>(this.child.appContext.app, eventName, this.child)
   }
 
   unmount(): never {

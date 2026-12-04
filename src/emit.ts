@@ -34,10 +34,11 @@ const nativeListenersByRoot = new WeakMap<
   >
 >()
 
-// Only the Vapor instance fields discovery needs; no dependency on Vue 3.6 types.
+// Only the Vapor instance fields wrappers need; no dependency on Vue 3.6 types.
 export type ObservedVaporInstance = VaporInstance & {
   uid: number
   type: object
+  appContext: { app: App }
   exposed: Record<string, unknown> | null
   parent: ObservedChild | null
   isDeactivated?: boolean
@@ -50,8 +51,9 @@ type VaporDevtoolsState = {
   // Set when the hook receives app:init for this mount. Keep it after unmount
   // so emitted() returns empty history rather than throwing.
   supported: boolean
-  // Maps event names to argument lists. Unset on unmount to stop recording.
-  history?: Map<string, unknown[][]>
+  // Keep removed instances out of the app's strong references. Drop all history
+  // on app unmount, even when a wrapper still holds an instance.
+  history?: WeakMap<object, Map<string, unknown[][]>>
   // Descendants keyed by UID in mount-notification order. Cached instances
   // stay indexed on deactivation and are filtered during lookup.
   children: Map<number, ObservedChild>
@@ -84,7 +86,11 @@ export function emitted<T = unknown>(
   return vmEvents
 }
 
-export function emittedVapor<T>(app: App, eventName?: string) {
+export function emittedVapor<T>(
+  app: App,
+  eventName?: string,
+  instance: object | null = app._instance
+) {
   const state = vaporApps.get(app)
   if (!state?.supported) {
     throw new Error(
@@ -92,7 +98,7 @@ export function emittedVapor<T>(app: App, eventName?: string) {
     )
   }
 
-  const { history } = state
+  const history = instance ? state.history?.get(instance) : undefined
   if (eventName !== undefined) {
     const calls = history?.get(eventName)
     return calls as T[] | undefined
@@ -103,13 +109,14 @@ export function emittedVapor<T>(app: App, eventName?: string) {
 
 export function listenToVaporNativeEvents(app: App, roots: Node[]) {
   const state = vaporApps.get(app)
+  const instance = app._instance
   const element = singleElementRoot(roots)
-  if (!state?.supported || !element) return
+  if (!state?.supported || !instance || !element) return
 
   // The app retains the root definition, even though its generic type omits emits.
   const { emits } = app._component as ComponentOptions
   const cleanup = attachNativeListeners(element, emits, (name, args) => {
-    if (state.history) recordVaporEvent(state.history, name, args)
+    if (state.history) recordVaporEvent(state.history, instance, name, args)
   })
   app.onUnmount(cleanup)
 }
@@ -118,7 +125,7 @@ export const attachEmitListener = (vaporApp?: App) => {
   if (vaporApp) {
     const state: VaporDevtoolsState = {
       supported: false,
-      history: new Map(),
+      history: new WeakMap(),
       children: new Map()
     }
     vaporApps.set(vaporApp, state)
@@ -231,20 +238,22 @@ function captureDevtoolsEvent(eventType: string, payload: any[]) {
     const [, source, event, args] = payload
     if (!state || !('vapor' in source)) return recordEvent(source, event, args)
     const { history } = state
-    // Ignore descendants and stop recording as soon as unmount clears history.
-    if (!history || source !== source.root) return
-    recordVaporEvent(history, event, args)
+    // Setup may emit before the instance is registered for discovery.
+    if (history) recordVaporEvent(history, source, event, args)
   }
 }
 
 function recordVaporEvent(
-  history: Map<string, unknown[][]>,
+  history: NonNullable<VaporDevtoolsState['history']>,
+  instance: object,
   event: string,
   args: unknown[]
 ) {
+  let instanceHistory = history.get(instance)
+  if (!instanceHistory) history.set(instance, (instanceHistory = new Map()))
   // Each event contributes one argument list, even if the payload is repeated.
-  let calls = history.get(event)
-  if (!calls) history.set(event, (calls = []))
+  let calls = instanceHistory.get(event)
+  if (!calls) instanceHistory.set(event, (calls = []))
   calls.push(args)
 }
 

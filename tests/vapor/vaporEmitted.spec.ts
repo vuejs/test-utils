@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, assert, describe, expect, test, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '../../src'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
+import DiscoveryParent from './DiscoveryParent.vue'
 import EventRoot from './EventRoot.vue'
 
 describe('Vapor emitted', () => {
@@ -22,6 +23,37 @@ describe('Vapor emitted', () => {
       [7, 'root']
     ])
     expect(wrapper.emitted('click')).toBeUndefined()
+  })
+
+  test('records custom events per child instance before lookup', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] },
+      global: { components: { Bridge: EventRoot } }
+    })
+
+    await root.get('[aria-label="second"] button').trigger('click')
+    const [first, second] = root.findAllComponents(Counter)
+    assert(first && second, 'Expected to find both Vapor children')
+
+    expect(second.emitted()).toEqual({ change: [[1]] })
+    expect(second.emitted('change')).toEqual([[1]])
+    expect(first.emitted('change')).toBeUndefined()
+    expect(root.emitted('change')).toBeUndefined()
+
+    root.unmount()
+    expect(second.emitted()).toEqual({})
+  })
+
+  test('records setup emits from a discovered Vapor child', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: EventRoot } }
+    })
+
+    expect(root.getComponent(EventRoot).emitted('ready')).toEqual([[]])
+    expect(root.emitted('ready')).toBeUndefined()
   })
 
   test('records native events on the initial element root unless declared as an emit', async () => {
