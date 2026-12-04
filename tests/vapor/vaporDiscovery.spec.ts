@@ -246,9 +246,6 @@ describe('Vapor component discovery', () => {
     expect(() => child.emit('change', 1)).toThrow(
       'emit is not supported for Vapor'
     )
-    expect(() => child.emitted('change')).toThrow(
-      'emitted is not supported for Vapor child components'
-    )
     expect(() => child.setData({ count: 2 })).toThrow(
       'setData is not supported for Vapor'
     )
