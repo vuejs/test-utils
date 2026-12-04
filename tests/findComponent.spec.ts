@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
-import { DOMWrapper, mount } from '../src'
+import { DOMWrapper, config, mount } from '../src'
 import Hello from './components/Hello.vue'
 import ComponentWithoutName from './components/ComponentWithoutName.vue'
 import ScriptSetupWithChildren from './components/ScriptSetupWithChildren.vue'
@@ -155,6 +155,61 @@ describe('findComponent', () => {
     expect(wrapper.findComponent({ name: 'Child' }).props('label')).toBe(
       'child'
     )
+  })
+
+  describe('a component wrapping another one with the same name', () => {
+    const LibButton = defineComponent({
+      name: 'Button',
+      props: { unstyled: Boolean },
+      render: () => h('button')
+    })
+    // like a Button.vue using <script setup>, named after its file
+    const AppButton = defineComponent({
+      __name: 'Button',
+      setup: () => () => h(LibButton, { unstyled: true })
+    })
+
+    it('finds the wrapped component rendered at the root', () => {
+      const wrapper = mount(AppButton)
+
+      expect(wrapper.findComponent(LibButton).props('unstyled')).toBe(true)
+      expect(wrapper.getComponent(LibButton).props('unstyled')).toBe(true)
+      expect(wrapper.findComponent({ name: 'Button' }).vm).toBe(wrapper.vm)
+    })
+
+    it('finds the wrapped component rendered deeper', () => {
+      const wrapper = mount(() => h('div', [h(AppButton)]))
+
+      expect(wrapper.findComponent(LibButton).props('unstyled')).toBe(true)
+      expect(
+        wrapper
+          .findComponent(AppButton)
+          .findComponent(LibButton)
+          .props('unstyled')
+      ).toBe(true)
+    })
+
+    it('finds the stub of the wrapped component', () => {
+      const wrapper = mount(AppButton, { shallow: true })
+
+      expect(wrapper.findComponent(LibButton).vm).not.toBe(wrapper.vm)
+    })
+
+    it('only wraps the component it returns', () => {
+      const wrapper = mount(() => h('div', [h(AppButton), h(AppButton)]))
+      const wrapped: unknown[] = []
+      config.plugins.VueWrapper.install(found => {
+        wrapped.push(found.vm)
+        return {}
+      })
+
+      try {
+        const found = wrapper.findComponent(LibButton)
+        expect(wrapped).toEqual([found.vm])
+      } finally {
+        config.plugins.VueWrapper.reset()
+      }
+    })
   })
 
   it('finds root component when recursion is used', async () => {

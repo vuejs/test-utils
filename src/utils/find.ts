@@ -39,21 +39,7 @@ export function matches(
     return node.el?.matches?.(selector)
   }
 
-  // When we're using stubs we want user to be able to
-  // find stubbed components both by original component
-  // or stub definition. That's why we are trying to
-  // extract original component and also stub, which was
-  // used to create specialized stub for render
-
-  const nodeTypeCandidates: VNodeTypes[] = [
-    nodeType,
-    getOriginalComponentFromStub(nodeType)
-  ].filter(Boolean) as VNodeTypes[]
-
-  // our selector might be a stub itself
-  const target = getOriginalComponentFromStub(selector) ?? selector
-
-  if (nodeTypeCandidates.includes(target)) {
+  if (matchesDefinition(node, selector)) {
     return true
   }
 
@@ -99,6 +85,34 @@ export function matches(
   }
 
   return false
+}
+
+/**
+ * Detect whether a VNode renders the selector component itself,
+ * not only a component with the same name
+ */
+export function matchesDefinition(
+  node: VNode,
+  rawSelector: FindAllComponentsSelector
+): boolean {
+  const selector = unwrapLegacyVueExtendComponent(rawSelector)
+  if (typeof selector === 'string' || !isComponent(node.type)) return false
+
+  // When we're using stubs we want user to be able to
+  // find stubbed components both by original component
+  // or stub definition. That's why we are trying to
+  // extract original component and also stub, which was
+  // used to create specialized stub for render
+
+  const nodeTypeCandidates: VNodeTypes[] = [
+    node.type,
+    getOriginalComponentFromStub(node.type)
+  ].filter(Boolean) as VNodeTypes[]
+
+  // our selector might be a stub itself
+  const target = getOriginalComponentFromStub(selector) ?? selector
+
+  return nodeTypeCandidates.includes(target)
 }
 
 /**

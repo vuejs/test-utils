@@ -89,11 +89,9 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
       : []
   }
 
-  findAllComponents(selector: any): any {
-    const results = super.findAllComponents(selector)
+  protected ownsComponent(wrapper: WrapperLike): boolean {
     // the current component is the functional one, so results are already scoped
-    if (this.hasFragmentRoot) return results
-    return results.filter((r: WrapperLike) => this.element.contains(r.element))
+    return this.hasFragmentRoot || this.element.contains(wrapper.element)
   }
 
   private async setChecked(checked = true) {
