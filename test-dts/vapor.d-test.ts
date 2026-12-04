@@ -1,0 +1,235 @@
+import { expectType } from './index'
+import {
+  type ComponentMountingOptions,
+  type DOMWrapper,
+  type VaporWrapper,
+  VueWrapper,
+  mount
+} from '../src'
+import {
+  type Component,
+  type ComponentOptions,
+  type DefineComponent,
+  type DirectiveBinding,
+  type VNode,
+  h
+} from 'vue'
+import type { VaporChildWrapper } from '../src/vaporWrapper'
+import Counter from '../tests/vapor/Counter.vue'
+import DiscoveryParent from '../tests/vapor/DiscoveryParent.vue'
+import EventRoot from '../tests/vapor/EventRoot.vue'
+
+// No Vue 3.6-only types: published declarations must also work on Vue 3.5.
+declare const Component: DefineComponent<{ label: string }>
+const vdomOptions: ComponentMountingOptions<typeof Component> = {
+  props: { label: 'test' }
+}
+const vdom = mount(Component, vdomOptions)
+expectType<string>(vdom.props('label'))
+
+// @ts-expect-error Vapor does not support slots passed to mount().
+mount(Component, { experimentalVapor: true, slots: { default: 'slot' } })
+
+const wrapper = mount(Component, {
+  experimentalVapor: true,
+  props: { label: 'test' }
+})
+expectType<VaporWrapper>(wrapper)
+// Discovery intentionally has renderer-specific results rather than promising
+// VueWrapper for every component. All other public method shapes still match.
+const publicWrapper: Omit<
+  typeof vdom,
+  'vm' | 'findComponent' | 'getComponent' | 'findAllComponents'
+> = wrapper
+expectType<string>(publicWrapper.props('label'))
+declare const useVapor: boolean
+const either = useVapor ? wrapper : vdom
+expectType<Promise<void>>(either.setProps({ label: 'shared' }))
+expectType<unknown[][] | undefined>(either.emitted('change'))
+expectType<Promise<void>>(either.setValue('shared', 'label'))
+expectType<Record<string, unknown>>(wrapper.vm)
+expectType<unknown>(wrapper.vm.count)
+// @ts-expect-error Exposed bindings are unknown, not a full public instance.
+expectType<unknown>(wrapper.vm.$el.tagName)
+wrapper.setProps({ label: 'new' })
+// @ts-expect-error Props are typed.
+wrapper.setProps({ label: 1 })
+expectType<Record<string, unknown[]>>(wrapper.emitted())
+expectType<unknown[][] | undefined>(wrapper.emitted('change'))
+expectType<[number][] | undefined>(wrapper.emitted<[number]>('change'))
+
+const emitter = mount(EventRoot, { experimentalVapor: true })
+expectType<[number, string][] | undefined>(emitter.emitted('change'))
+expectType<[][] | undefined>(emitter.emitted('ready'))
+expectType<unknown[][] | undefined>(emitter.emitted('undeclared'))
+expectType<never>(emitter.emit('change', 1, 'label'))
+// @ts-expect-error Declared events retain their payload types.
+emitter.emit('change', 'label', 1)
+
+// Shape of a compiled <script setup vapor> component with defineExpose().
+declare const ScriptSetup: (
+  props: { label: string },
+  ctx: any,
+  expose: (exposed: { count: number }) => void
+) => any
+const exposed = mount(ScriptSetup, {
+  experimentalVapor: true,
+  props: { label: 'test' }
+})
+expectType<number>(exposed.vm.count)
+// @ts-expect-error Only exposed bindings are typed.
+expectType<unknown>(exposed.vm.$el)
+
+// An erased return type no longer distinguishes an SFC from a functional VDOM component.
+const erased = wrapper.getComponent(ScriptSetup)
+if ('vm' in erased) expectType<number>(erased.vm.count)
+for (const child of wrapper.findAllComponents(ScriptSetup)) {
+  if ('vm' in child) expectType<number>(child.vm.count)
+}
+const sfcChild = wrapper.getComponent(Counter)
+expectType<number>(sfcChild.vm.count)
+// Shared method shapes do not require narrowing, even for ambiguous SFCs.
+sfcChild.props()
+expectType<string>(sfcChild.props('label'))
+expectType<Promise<void>>(sfcChild.setProps({ label: 'shared' }))
+expectType<Promise<void>>(sfcChild.setValue(1, 'count'))
+expectType<[number][] | undefined>(sfcChild.emitted('change'))
+expectType<Promise<void>>(sfcChild.emit('change', 1))
+expectType<Record<string, unknown[]>>(sfcChild.emitted())
+expectType<[number][] | undefined>(sfcChild.emitted<[number]>('change'))
+// @ts-expect-error Vapor vm exposes count, not VDOM internals.
+expectType<unknown>(sfcChild.vm.$el)
+// @ts-expect-error Shared setProps retains component prop types.
+sfcChild.setProps({ label: 1 })
+// @ts-expect-error Shared emit retains component event payload types.
+sfcChild.emit('change', 'wrong')
+
+// An actual SFC is ambiguous until the wrapper's renderer is narrowed.
+const discoveredParent = wrapper.getComponent(DiscoveryParent)
+// @ts-expect-error getComponent already guarantees a match.
+discoveredParent.exists()
+if (discoveredParent instanceof VueWrapper) {
+  // @ts-expect-error Narrowing to VDOM must not restore exists().
+  discoveredParent.exists()
+} else {
+  expectType<number>(discoveredParent.getComponent(Counter).vm.count)
+  // @ts-expect-error Narrowing to Vapor must not restore exists().
+  discoveredParent.exists()
+}
+
+declare const NativeCounter: typeof Counter & { __vapor: true }
+expectType<VaporChildWrapper<{ count: number }, { label: string }>>(
+  wrapper.findComponent(NativeCounter)
+)
+expectType<string>(wrapper.getComponent(NativeCounter).props('label'))
+const publicChild: Omit<
+  typeof vdom,
+  'vm' | 'findComponent' | 'getComponent' | 'findAllComponents'
+> = wrapper.findComponent(NativeCounter)
+expectType<string>(publicChild.props('label'))
+const vaporChild = wrapper.getComponent(NativeCounter)
+expectType<number>(vaporChild.getComponent(NativeCounter).vm.count)
+expectType<string>(vaporChild.findComponent(Component).props('label'))
+expectType<VueWrapper<InstanceType<typeof Component>>[]>(
+  vaporChild.findAllComponents(Component)
+)
+expectType<VueWrapper<InstanceType<typeof Component>>>(
+  wrapper.findComponent(Component)
+)
+expectType<string>(wrapper.getComponent(Component).props('label'))
+
+const PlainChild = {
+  props: { label: { type: String, required: true as const } },
+  setup: () => ({ count: 1 }),
+  render: () => h('span')
+}
+const plainChild = wrapper.getComponent(PlainChild)
+expectType<string>(plainChild.props('label'))
+expectType<number>(plainChild.vm.count)
+expectType<number>(wrapper.findComponent(PlainChild).vm.count)
+for (const child of wrapper.findAllComponents(PlainChild)) {
+  expectType<string>(child.props('label'))
+}
+// @ts-expect-error Only declared prop keys are accepted.
+plainChild.props('missing')
+// @ts-expect-error Setup bindings are typed, not any.
+expectType<string>(plainChild.vm.count)
+
+declare const Functional: (props: { label: string }) => VNode
+expectType<DOMWrapper<Node>[]>(wrapper.findAllComponents(Functional))
+
+// Inherited rendering and widened options types do not identify the renderer.
+const Inherited = { extends: { render: () => h('article') } }
+declare const Options: ComponentOptions
+const inherited = wrapper.findComponent(Inherited)
+const options = wrapper.getComponent(Options)
+inherited.props()
+options.props()
+// @ts-expect-error Options may be Vapor; vm is not always a public VDOM instance.
+expectType<unknown>(inherited.vm.$el)
+for (const child of wrapper.findAllComponents(Inherited)) {
+  child.props()
+}
+
+// A broadly typed definition may also be a functional VDOM component.
+declare const AnyComponent: Component
+declare const UnknownComponent: unknown
+const broad = wrapper.findComponent(AnyComponent)
+const unknown = wrapper.getComponent(UnknownComponent)
+expectType<string>(broad.text())
+expectType<string>(unknown.text())
+// @ts-expect-error A functional VDOM match has no vm.
+expectType<unknown>(broad.vm)
+// @ts-expect-error A functional VDOM match has no props().
+unknown.props()
+if ('vm' in unknown) {
+  unknown.props()
+  // @ts-expect-error A Vapor match has no implicit VDOM vm members.
+  expectType<unknown>(unknown.vm.$el)
+}
+
+// Structural signature: also checks compatibility without Vue 3.6-only imports.
+const vaporDirective = (
+  el: HTMLElement,
+  getter?: () => string,
+  arg?: () => string,
+  modifiers?: Partial<Record<string, boolean>>
+) => {
+  el.textContent = `${arg?.()}:${getter?.()}:${modifiers?.strong}`
+  return () => {}
+}
+mount(Component, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  global: {
+    directives: {
+      named: vaporDirective,
+      inline(el, getter, arg, modifiers) {
+        expectType<(() => any) | undefined>(getter)
+        expectType<(() => any) | undefined>(arg)
+        expectType<Partial<Record<string, boolean>> | undefined>(modifiers)
+        el.textContent = getter?.()
+      }
+    }
+  }
+})
+
+// VDOM directives keep their existing binding and VNode arguments.
+mount(Component, {
+  props: { label: 'test' },
+  global: {
+    directives: {
+      inline(_el, binding, vnode, previous) {
+        expectType<DirectiveBinding>(binding)
+        expectType<VNode>(vnode)
+        expectType<VNode | null>(previous)
+      },
+      object: {
+        mounted: (_el, binding) => expectType<DirectiveBinding>(binding)
+      }
+    }
+  }
+})
+
+// @ts-expect-error Vapor directives require explicit opt-in.
+mount(Component, { global: { directives: { vapor: vaporDirective } } })

@@ -1,0 +1,391 @@
+import {
+  type App,
+  type ComponentOptions,
+  type ComponentPublicInstance,
+  type CreateComponentPublicInstance,
+  type ExtractPropTypes,
+  type FunctionalComponent,
+  type VNode,
+  nextTick,
+  proxyRefs
+} from 'vue'
+import type {
+  ComponentExposed,
+  ComponentProps
+} from 'vue-component-type-helpers'
+import BaseWrapper from './baseWrapper'
+import type { DOMWrapper } from './domWrapper'
+import {
+  type ObservedChild,
+  type ObservedVaporInstance,
+  emittedVapor,
+  getVaporAppDescendants,
+  listenToVaporNativeEvents
+} from './emit'
+import { createWrapperError } from './errorWrapper'
+import type { EmittedArgs, EmittedEventName } from './types'
+import { isComponent } from './utils'
+import {
+  getVaporRootElement,
+  getVaporRootNodes,
+  isVaporInstance
+} from './utils/getRootNodes'
+import type { VueWrapper } from './vueWrapper'
+import { createVdomChildWrapper } from './wrapperFactory'
+
+// Some component types describe the whole instance, not just its exposed bindings.
+export type VaporExposed<C> =
+  ComponentExposed<C> extends { $props: any } | { vapor: true }
+    ? Record<string, unknown>
+    : ComponentExposed<C>
+
+type VaporMatch<C> = VaporChildWrapper<VaporExposed<C>, ComponentProps<C>>
+
+// When the selector doesn't identify a renderer, both wrappers still expose
+// the inferred bindings. Only the VDOM branch has a public instance behind vm.
+type StatefulMatch<C> =
+  | VueWrapper<
+      VaporExposed<C>,
+      ComponentPublicInstance<ComponentProps<C>> & VaporExposed<C>
+    >
+  | VaporMatch<C>
+
+type AnyMatch<C> = StatefulMatch<C> | DOMWrapper<Node>
+
+// An erased return type can be functional or stateful. With a known return
+// type, vue-tsc's __ctx distinguishes callable SFCs from functional components,
+// but does not distinguish Vapor SFCs from VDOM SFCs.
+type CallableMatch<C, Result> = unknown extends Result
+  ? AnyMatch<C>
+  : '__ctx' extends keyof Result
+    ? StatefulMatch<C>
+    : DOMWrapper<Node>
+
+type VdomOptions =
+  | { render: unknown }
+  | { setup: unknown }
+  | { template: string }
+
+// Plain options declare runtime props rather than an instance's $props type.
+type OptionsProps<C, Inferred> = C extends { props: infer Props }
+  ? Props extends readonly (infer Key extends string)[]
+    ? Partial<Record<Key, unknown>>
+    : ExtractPropTypes<Props>
+  : Inferred
+
+type VdomOptionsMatch<C> =
+  C extends ComponentOptions<
+    infer Props,
+    infer Setup,
+    infer Data,
+    infer Computed,
+    infer Methods
+  >
+    ? VueWrapper<
+        CreateComponentPublicInstance<
+          OptionsProps<C, Props>,
+          Setup,
+          Data,
+          Computed,
+          Methods
+        >
+      >
+    : VueWrapper
+
+// Broad selectors such as unknown can also describe a functional component.
+// Options without an explicit VDOM render/setup/template can be either renderer.
+type OptionsMatch<C> = C extends VdomOptions
+  ? VdomOptionsMatch<C>
+  : ((...args: any[]) => any) extends C
+    ? AnyMatch<C>
+    : StatefulMatch<C>
+
+type ConstructorMatch<C, Instance> = Instance extends ComponentPublicInstance
+  ? VueWrapper<Instance>
+  : VaporMatch<C>
+
+// An explicit Vapor marker takes precedence over the selector's type shape.
+type DiscoveryWrapper<C> = C extends { __vapor: true }
+  ? VaporMatch<C>
+  : C extends new (...args: any[]) => infer Instance
+    ? ConstructorMatch<C, Instance>
+    : C extends FunctionalComponent<any>
+      ? CallableMatch<C, ReturnType<C>>
+      : OptionsMatch<C>
+
+// Repeated lookups share the same exposed proxy without keeping removed instances alive.
+const exposedVMs = new WeakMap<ObservedVaporInstance, Record<string, unknown>>()
+
+// Both renderers use this field at runtime, but Vue's public instance types omit it.
+type SuspenseOwner = {
+  suspense?: VNode['suspense']
+  vnode?: VNode
+  subTree?: VNode
+}
+
+function isInHiddenSuspenseBranch(instance: ObservedChild): boolean {
+  const { suspense, vnode, subTree } = instance as SuspenseOwner
+  let roots: Array<Node | VNode['el'] | undefined> | undefined
+  for (let boundary = suspense; boundary; boundary = boundary.parent) {
+    if (!boundary.pendingBranch) continue
+
+    // A pending replacement can coexist with an active branch. Check the
+    // staging container, not mount-container membership (e.g. for Teleport).
+    const { hiddenContainer } = boundary
+    roots ??= isVaporInstance(instance)
+      ? getVaporRootNodes(instance)
+      : [vnode?.el ?? subTree?.el]
+    if (roots.some(node => node && hiddenContainer.contains(node))) {
+      return true
+    }
+  }
+  return false
+}
+
+function isDiscoverable(
+  child: ObservedChild,
+  scope: ObservedVaporInstance | undefined
+): boolean {
+  // A child lookup only matches strict descendants, even with shared DOM roots.
+  if (child === scope) return false
+  let inScope = !scope
+  for (
+    let current: ObservedChild | null = child;
+    current;
+    // Vue types interop parents generically; this app uses these two renderers.
+    current = current.parent as ObservedChild | null
+  ) {
+    // Check the whole chain: the scope itself may be inside an inactive branch.
+    if (current.isDeactivated || isInHiddenSuspenseBranch(current)) return false
+    if (current === scope) inScope = true
+  }
+  return inScope
+}
+
+// Reuse BaseWrapper's runtime DOM behavior without inheriting its VDOM discovery
+// overloads: a Vapor lookup can return a different wrapper for the same selector.
+// Omit also turns methods into properties, so leave out exists and setValue
+// where Vapor needs to declare them as methods again.
+const VaporDOMBase = BaseWrapper<Node> as unknown as abstract new (
+  element: Node
+) => Omit<
+  BaseWrapper<Node>,
+  'findComponent' | 'getComponent' | 'findAllComponents' | 'setValue' | 'exists'
+>
+
+// Root and child wrappers share DOM behavior and discovery, but have different lifetimes.
+abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
+  constructor(
+    protected readonly mountContainer: Element,
+    private readonly discoveryScope?: ObservedVaporInstance
+  ) {
+    super(mountContainer)
+  }
+
+  abstract exists(): boolean
+
+  protected abstract getDescendants(): ReadonlyMap<number, ObservedChild>
+
+  private *matchingComponents<T>(
+    selector: T
+  ): IterableIterator<DiscoveryWrapper<T>> {
+    // A named definition is valid, but a bare { name } is a name selector.
+    const isSelectorObject =
+      selector != null &&
+      typeof selector === 'object' &&
+      ('ref' in selector ||
+        ('name' in selector && Object.keys(selector).length === 1))
+    if (!isComponent(selector) || isSelectorObject) {
+      throw new Error('Component discovery is not supported for Vapor')
+    }
+    const descendantsByUid = this.getDescendants()
+    // Map order is mount notification order, not DOM or template order.
+    for (const child of descendantsByUid.values()) {
+      // Distinct component definitions can have the same name.
+      if (child.type !== selector) continue
+      if (!isDiscoverable(child, this.discoveryScope)) continue
+
+      const wrapper = isVaporInstance(child)
+        ? new VaporChildWrapper(this.mountContainer, child, descendantsByUid)
+        : createVdomChildWrapper(child)
+      // Selector identity ties the generic type to the matched runtime instance.
+      yield wrapper as DiscoveryWrapper<T>
+    }
+  }
+
+  findComponent<T>(selector: T): DiscoveryWrapper<T> {
+    // Stop at the first match without wrapping the remaining instances.
+    for (const child of this.matchingComponents(selector)) return child
+    return createWrapperError('VueWrapper')
+  }
+
+  // Mask exists() without stripping the class identity needed for instanceof.
+  getComponent<T>(selector: T): DiscoveryWrapper<T> & { exists: never }
+  getComponent(selector: unknown): object {
+    const child = this.findComponent(selector)
+    if (child.exists()) return child
+    throw new Error(`Unable to get specified component within: ${this.html()}`)
+  }
+
+  findAllComponents<T>(selector: T): DiscoveryWrapper<T>[] {
+    return Array.from(this.matchingComponents(selector))
+  }
+
+  // BaseWrapper uses this hook for ref selectors, which Vapor does not support.
+  getCurrentComponent(): never {
+    throw new Error(
+      'Ref selectors are not supported for Vapor; use CSS selectors'
+    )
+  }
+
+  // Form interactions belong to the DOM wrapper for the actual input.
+  setValue(_value?: unknown, _prop?: string): never {
+    throw new Error('Use a DOM wrapper to setValue on a Vapor component')
+  }
+
+  // Reuse the overloads so props(key) retains inference on wrapper unions.
+  props: VueWrapper<unknown, ComponentPublicInstance<Props>>['props'] = () => {
+    throw new Error(
+      'props is not supported for Vapor; assert against the rendered DOM instead'
+    )
+  }
+
+  emit<N extends EmittedEventName<Props> | (string & {})>(
+    _eventName: N,
+    ..._args: EmittedArgs<Props, N>
+  ): never {
+    throw new Error('emit is not supported for Vapor')
+  }
+
+  setData(_data?: Record<string, unknown>): never {
+    throw new Error('setData is not supported for Vapor')
+  }
+}
+
+// A found child belongs to the existing app; mount controls fail explicitly.
+export class VaporChildWrapper<
+  Exposed,
+  Props = Record<string, unknown>
+> extends VaporDOMWrapper<Props> {
+  readonly vm: Exposed
+
+  constructor(
+    mountContainer: Element,
+    private readonly child: ObservedVaporInstance,
+    private readonly descendantsByUid: ReadonlyMap<number, ObservedChild>
+  ) {
+    super(mountContainer, child)
+    let vm = exposedVMs.get(child)
+    if (!vm) {
+      // Unwrap public refs without falling back to setup state or the instance.
+      vm = proxyRefs(child.exposed || {})
+      exposedVMs.set(child, vm)
+    }
+    this.vm = vm as Exposed
+  }
+
+  protected getDescendants(): ReadonlyMap<number, ObservedChild> {
+    return this.descendantsByUid
+  }
+
+  protected getRootNodes(): Node[] {
+    if (!this.exists()) return []
+    // A render effect can replace the roots without remounting the component.
+    // Keep queries inside the original mount container, even for moved DOM.
+    return getVaporRootNodes(this.child).filter(node =>
+      this.mountContainer.contains(node)
+    )
+  }
+
+  get element(): Node {
+    // Never fall back to the parent element: it can contain sibling components.
+    const root = getVaporRootElement(this.getRootNodes(), 'first-node')
+    if (!root) throw new Error('Vapor child has no DOM in the mount container')
+    return root
+  }
+
+  exists(): boolean {
+    // The instance can still hold an old block after removal from the index.
+    return this.descendantsByUid.get(this.child.uid) === this.child
+  }
+
+  setProps(_props: Partial<Props>): never {
+    throw new Error('You can only use setProps on your mounted component')
+  }
+
+  emitted<N extends EmittedEventName<Props>>(
+    eventName: N
+  ): EmittedArgs<Props, N>[] | undefined
+  emitted<T = unknown>(): Record<string, T[]>
+  emitted<T = unknown[]>(eventName: string): T[] | undefined
+  emitted<T = unknown>(
+    eventName?: string
+  ): Record<string, T[]> | T[] | undefined {
+    return emittedVapor<T>(this.child.appContext.app, eventName, this.child)
+  }
+
+  unmount(): never {
+    throw new Error('wrapper.unmount() can only be called by the root wrapper')
+  }
+}
+
+/** Experimental DOM mounting. `vm` contains only unwrapped expose() bindings. */
+export class VaporWrapper<
+  Exposed = Record<string, unknown>,
+  Props = Record<string, unknown>
+> extends VaporDOMWrapper<Props> {
+  private mounted = true
+
+  constructor(
+    private readonly app: App,
+    readonly vm: Exposed,
+    container: Element,
+    private readonly updateProps: (props: Record<string, unknown>) => void
+  ) {
+    super(container)
+    listenToVaporNativeEvents(app, this.getRootNodes())
+    app.onUnmount(() => {
+      this.mounted = false
+    })
+  }
+
+  protected getRootNodes(): Node[] {
+    return Array.from(this.mountContainer.childNodes)
+  }
+
+  protected findAllDOMElements(selector: string): Element[] {
+    return Array.from(this.mountContainer.querySelectorAll(selector))
+  }
+
+  get element(): Node {
+    return getVaporRootElement(this.getRootNodes()) ?? this.mountContainer
+  }
+
+  protected getDescendants(): ReadonlyMap<number, ObservedChild> {
+    return getVaporAppDescendants(this.app)
+  }
+
+  setProps(props: Partial<Props>): Promise<void> {
+    this.updateProps(props as Record<string, unknown>)
+    return nextTick()
+  }
+
+  emitted<N extends EmittedEventName<Props>>(
+    eventName: N
+  ): EmittedArgs<Props, N>[] | undefined
+  emitted<T = unknown>(): Record<string, T[]>
+  emitted<T = unknown[]>(eventName: string): T[] | undefined
+  emitted<T = unknown>(
+    eventName?: string
+  ): Record<string, T[]> | T[] | undefined {
+    return emittedVapor<T>(this.app, eventName)
+  }
+
+  exists(): boolean {
+    return this.mounted
+  }
+
+  unmount(): void {
+    if (this.mounted) this.app.unmount()
+  }
+}

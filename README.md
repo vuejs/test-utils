@@ -13,6 +13,128 @@ Component testing utils for Vue 3.
 
 Get started with the [documentation](https://test-utils.vuejs.org/).
 
+## Experimental Vapor mounting
+
+Compiled `<script setup vapor>` components can opt in to DOM mounting on Vue 3.6
+(currently tested on RC.17) using Vue's ESM builds:
+
+```ts
+import { mount } from '@vue/test-utils'
+import Counter from './Counter.vue'
+
+const wrapper = mount(Counter, {
+  experimentalVapor: true,
+  props: { label: 'Count' }
+})
+expect(wrapper.get('button').text()).toBe('Count:0')
+await wrapper.get('button').trigger('click')
+expect(wrapper.emitted('change')).toEqual([[1]])
+wrapper.unmount()
+```
+
+`experimentalVapor: true` mounts the component as the root of a native
+`createVaporApp`. Pure Vapor trees need no plugin. If the tree also renders VDOM
+components, pass `global: { plugins: [vaporInteropPlugin] }` just as you would
+install the plugin in your app. Test Utils never installs interop automatically.
+
+The returned `VaporWrapper` supports CSS-based DOM assertions/interactions and
+manual or automatic unmounting. `vm` contains only unwrapped `defineExpose()` bindings (an empty object
+without `defineExpose`), typed from `defineExpose()` for `<script setup vapor>`
+components and as `Record<string, unknown>` otherwise. It is not a
+`ComponentPublicInstance` and does not expose implicit setup state. Native wrapper
+queries read the mount container.
+
+Pass initial props to `mount()` and update them with `await wrapper.setProps(...)`.
+`VaporWrapper` has the same public method names as `VueWrapper`, but `props()`,
+`emit()`, `setData()` and wrapper-level `setValue()` throw on Vapor mounts.
+Assert prop updates in the rendered DOM and use a DOM wrapper to set form values.
+
+`emitted()` records component emits per Vapor instance, including emits during
+setup and before child lookup. Only the mounted Vapor root also records native
+DOM events on the single element root present at mount, if there is one. Names
+declared in the root component's `emits` are recorded only as component emits.
+It requires Vue's development build or a production bundler build with
+`__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
+`emitted()` throws.
+
+On native Vapor root and child wrappers, component discovery matches descendants
+by exact component definition. A child wrapper searches only its own subtree,
+not itself or its siblings. Install `vaporInteropPlugin` in `global.plugins` to
+render and discover VDOM descendants. `findComponent(Child)`
+returns the first live match or an empty wrapper; `getComponent(Child)` returns
+the same match or throws.
+`findAllComponents(Child)` returns one wrapper per live match, even if instances
+share a DOM root, or `[]` if there are no matches. Matches follow mount
+notification order, not DOM order after a keyed move. Deactivated KeepAlive
+subtrees are excluded until reactivation. Vapor child wrappers provide
+DOM queries scoped to their rendered roots, an exposed-only `vm`, and their own
+component event history via `emitted()`. Their `setProps()` and `unmount()` methods
+throw explicit errors. VDOM matches return
+the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
+mount-root controls. Discovery requires the same DevTools-enabled build as
+`emitted()`.
+Typed definitions return renderer-specific wrappers where the types identify the
+renderer. Ambiguous SFCs and options return a union: common method shapes are
+callable without narrowing, but unsupported Vapor operations still throw and
+`vm` does not promise VDOM internals. For an ambiguous discovery result,
+narrow with `child instanceof VueWrapper` before chaining component discovery:
+the two renderers have different selector overloads. Broad selectors that could
+be functional VDOM components also include `DOMWrapper`, which has no `vm`;
+narrow those results with `'vm' in child` before using component-only methods.
+
+Component lookup by name, ref, or CSS, ref selectors for DOM queries, shallow/stubs,
+mounting-option slots/data/mixins/mocks and SSR are also unsupported.
+`global.directives` must use the Vapor function signature
+`(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
+in `config.global` for VDOM tests (mocks, mixins, stubs and
+`renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
+defaults for VDOM mounts; passing them explicitly to `mount()` throws.
+Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
+mounts. Existing VDOM mounting remains compatible with Vue 3.5.
+
+Vapor is only included in Vue's ESM builds. In jsdom or happy-dom, Vitest loads
+the Node (CommonJS) builds of Vue and Test Utils, which have no Vapor support.
+Point Vitest to the ESM builds instead:
+
+```ts
+// vitest.config.ts
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+  resolve: {
+    alias: [
+      {
+        find: /^@vue\/test-utils$/,
+        replacement: fileURLToPath(
+          new URL(
+            './node_modules/@vue/test-utils/dist/vue-test-utils.esm-bundler.mjs',
+            import.meta.url
+          )
+        )
+      },
+      { find: /^vue$/, replacement: 'vue/dist/vue.esm-bundler.js' },
+      {
+        find: /^@vue\/(runtime-dom|runtime-core|reactivity|shared)$/,
+        replacement: '@vue/$1/dist/$1.esm-bundler.js'
+      }
+    ]
+  },
+  test: {
+    environment: 'jsdom',
+    server: { deps: { inline: ['@vue/test-utils'] } }
+  }
+})
+```
+
+VDOM components rendering Vapor children can be mounted without
+`experimentalVapor` by installing `vaporInteropPlugin` in `global.plugins`.
+DOM assertions, `setProps` and `emitted` work on the VDOM wrapper, but
+`findComponent`/`findAllComponents` throw when they match a Vapor component, and
+VDOM components rendered inside a Vapor component cannot be found.
+
 ## Coming from Vue 2 + Test Utils v1?
 
 [Check the migration guide](https://test-utils.vuejs.org/migration/). It's still a work in progress. If you find a problem or something that doesn't work that previously did in Vue Test Utils v1, please open an issue.
