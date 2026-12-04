@@ -49,10 +49,10 @@ Pass initial props to `mount()` and update them with `await wrapper.setProps(...
 `emit()`, `setData()` and wrapper-level `setValue()` throw on Vapor mounts.
 Assert prop updates in the rendered DOM and use a DOM wrapper to set form values.
 
-`emitted()` records component emits from the mounted Vapor root, including during
-setup. Like `VueWrapper`, it also listens for native DOM events on the single
-element root present at mount, if there is one. Names declared in the component's
-`emits` are recorded only as component emits.
+`emitted()` records component emits per Vapor instance, including emits during
+setup and before child lookup. Only the mounted Vapor root also records native
+DOM events on the single element root present at mount, if there is one. Names
+declared in the root component's `emits` are recorded only as component emits.
 It requires Vue's development build or a production bundler build with
 `__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
 `emitted()` throws.
@@ -67,9 +67,9 @@ the same match or throws.
 share a DOM root, or `[]` if there are no matches. Matches follow mount
 notification order, not DOM order after a keyed move. Deactivated KeepAlive
 subtrees are excluded until reactivation. Vapor child wrappers provide
-DOM queries scoped to their rendered roots and an exposed-only `vm`; they cannot
-read event history, update props or unmount the app.
-These methods exist for API compatibility but throw explicit errors. VDOM matches return
+DOM queries scoped to their rendered roots, an exposed-only `vm`, and their own
+component event history via `emitted()`. Their `setProps()` and `unmount()` methods
+throw explicit errors. VDOM matches return
 the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
 mount-root controls. Discovery requires the same DevTools-enabled build as
 `emitted()`.
