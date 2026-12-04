@@ -10,6 +10,7 @@ import {
   ref
 } from 'vue'
 import { VueWrapper, enableAutoUnmount, flushPromises, mount } from '../../src'
+import CommentedCounter from './CommentedCounter.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
@@ -43,6 +44,21 @@ describe('Vapor component discovery', () => {
     expect(child.element).toBe(root.get('[aria-label="first"]').element)
     expect(child.find('output').exists()).toBe(false)
     expect(child.find('[aria-label="second"]').exists()).toBe(false)
+  })
+
+  test('triggers the sole rendered root after a template comment', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: CommentedCounter } }
+    })
+    const child = root.getComponent(CommentedCounter)
+
+    expect(child.get('button').text()).toBe('0')
+    await child.trigger('click')
+    expect(child.get('button').text()).toBe('1')
+    expect(child.element).toBe(child.get('button').element)
+    expect(child.html({ raw: true })).toBe('<!--note--><button>1</button>')
   })
 
   test('exposes only the matched child’s live bindings', async () => {
