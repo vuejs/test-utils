@@ -259,9 +259,25 @@ export default abstract class BaseWrapper<
       return []
     }
 
-    return find(currentComponent.subTree, selector)
-      .map(createVdomChildWrapper)
-      .filter(wrapper => this.ownsComponent(wrapper))
+    const exactMatches: ComponentInternalInstance[] = []
+    const otherMatches: ComponentInternalInstance[] = []
+    for (const candidate of find(currentComponent.subTree, selector)) {
+      if (matchesDefinition(candidate.vnode, selector)) {
+        exactMatches.push(candidate)
+      } else {
+        otherMatches.push(candidate)
+      }
+    }
+
+    const wrapOwnedComponents = (matches: ComponentInternalInstance[]) =>
+      matches
+        .map(createVdomChildWrapper)
+        .filter(wrapper => this.ownsComponent(wrapper))
+
+    const exactWrappers = wrapOwnedComponents(exactMatches)
+    return exactWrappers.length
+      ? exactWrappers
+      : wrapOwnedComponents(otherMatches)
   }
 
   // whether a component found under the current component is inside this wrapper
