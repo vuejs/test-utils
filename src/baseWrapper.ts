@@ -23,7 +23,7 @@ import type {
   VueNode
 } from './types'
 import type WrapperLike from './interfaces/wrapperLike'
-import { find, matches } from './utils/find'
+import { find, matches, matchesDefinition } from './utils/find'
 import { createWrapperError } from './errorWrapper'
 import { isElementVisible } from './utils/isElementVisible'
 import { isElement } from './utils/isElement'
@@ -189,20 +189,39 @@ export default abstract class BaseWrapper<
       }
     }
 
+    let rootComponent: ComponentInternalInstance | undefined
     if (
       matches(currentComponent.vnode, selector) &&
       this.element.contains(currentComponent.vnode.el as Node)
     ) {
       // Only CSS selectors can resolve to the component rendered at the root.
-      const component =
+      rootComponent =
         typeof selector === 'string'
           ? (currentComponent.subTree.component ?? currentComponent)
           : currentComponent
-      return createVdomChildWrapper(component)
+      if (
+        typeof selector === 'string' ||
+        matchesDefinition(rootComponent.vnode, selector)
+      ) {
+        return createVdomChildWrapper(rootComponent)
+      }
     }
 
-    const [result] = this.findAllComponents(selector)
-    return result ?? createWrapperError('VueWrapper')
+    // rank the candidates before wrapping one of them: a component rendered
+    // from the selector wins over the root, which wins over others sharing its name
+    const candidates = find(currentComponent.subTree, selector)
+    const ranked = [
+      ...candidates.filter(c => matchesDefinition(c.vnode, selector)),
+      ...(rootComponent ? [rootComponent] : []),
+      ...candidates.filter(c => !matchesDefinition(c.vnode, selector))
+    ]
+    for (const component of ranked) {
+      const wrapper = createVdomChildWrapper(component)
+      if (component === rootComponent || this.ownsComponent(wrapper)) {
+        return wrapper
+      }
+    }
+    return createWrapperError('VueWrapper')
   }
 
   findAllComponents<T extends never>(selector: string): WrapperLike[]
@@ -240,9 +259,14 @@ export default abstract class BaseWrapper<
       return []
     }
 
-    const results = find(currentComponent.subTree, selector)
+    return find(currentComponent.subTree, selector)
+      .map(createVdomChildWrapper)
+      .filter(wrapper => this.ownsComponent(wrapper))
+  }
 
-    return results.map(createVdomChildWrapper)
+  // whether a component found under the current component is inside this wrapper
+  protected ownsComponent(_wrapper: WrapperLike): boolean {
+    return true
   }
   abstract setValue(value?: any): Promise<void>
 

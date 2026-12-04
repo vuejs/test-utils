@@ -239,4 +239,16 @@ describe('element', () => {
       'Non-function value encountered for default slot'
     )
   })
+
+  // @testing-library/vue unwraps the mount container through this getter
+  it.each([
+    ['single root', defineComponent({ render: () => h('div', 'foo') })],
+    ['multiple roots', MultiRootText]
+  ])('exposes the mount container as parentElement with %s', (_, Comp) => {
+    const wrapper = mount(Comp)
+    const container = wrapper['parentElement']
+
+    expect(container).toBeInstanceOf(HTMLElement)
+    expect(container.hasAttribute('data-v-app')).toBe(true)
+  })
 })
