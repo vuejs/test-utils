@@ -299,7 +299,7 @@ export class VaporChildWrapper<
 
   get element(): Node {
     // Never fall back to the parent element: it can contain sibling components.
-    const [root] = this.getRootNodes()
+    const root = getVaporRootElement(this.getRootNodes(), 'first-node')
     if (!root) throw new Error('Vapor child has no DOM in the mount container')
     return root
   }
