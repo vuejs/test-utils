@@ -1267,6 +1267,74 @@ describe('mounting options: stubs', () => {
     expect(ownKeysCalls).toBe(callsAfterMount)
   })
 
+  it('scans setup state once per instance across distinct component types', () => {
+    const mountWithChildren = (childCount: number) => {
+      let ownKeysCalls = 0
+
+      const children = Array.from({ length: childCount }, (_, i) =>
+        defineComponent({
+          name: `Child${i}`,
+          render: () => h('span')
+        })
+      )
+
+      const Parent = defineComponent({
+        setup() {
+          const bindings: Record<string, unknown> = {}
+          children.forEach((child, i) => {
+            bindings[`Child${i}`] = child
+          })
+          for (let i = 0; i < 40; i++) {
+            bindings[`helper${i}`] = () => i
+          }
+
+          return new Proxy(bindings, {
+            ownKeys(target) {
+              ownKeysCalls++
+              return Reflect.ownKeys(target)
+            }
+          })
+        },
+        render() {
+          return h(
+            'div',
+            children.map(child => h(child))
+          )
+        }
+      })
+
+      mount(Parent).unmount()
+      return ownKeysCalls
+    }
+
+    expect(mountWithChildren(4)).toBe(mountWithChildren(8))
+  })
+
+  it('uses the first setup state alias when aliases share a component', () => {
+    const Child = defineComponent({
+      render: () => h('span', 'real child')
+    })
+
+    const Parent = defineComponent({
+      setup() {
+        return { FirstAlias: Child, SecondAlias: Child }
+      },
+      render() {
+        return h(Child)
+      }
+    })
+
+    const wrapper = mount(Parent, {
+      global: {
+        stubs: {
+          FirstAlias: true
+        }
+      }
+    })
+
+    expect(wrapper.html()).toBe('<first-alias-stub></first-alias-stub>')
+  })
+
   it('keeps stubbing children on re-render with shallow', async () => {
     const Badge = defineComponent({
       name: 'Badge',
