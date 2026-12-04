@@ -318,8 +318,10 @@ export class VaporChildWrapper<
   ): EmittedArgs<Props, N>[] | undefined
   emitted<T = unknown>(): Record<string, T[]>
   emitted<T = unknown[]>(eventName: string): T[] | undefined
-  emitted(_eventName?: string): never {
-    throw new Error('emitted is not supported for Vapor child components')
+  emitted<T = unknown>(
+    eventName?: string
+  ): Record<string, T[]> | T[] | undefined {
+    return emittedVapor<T>(this.child.appContext.app, eventName, this.child)
   }
 
   unmount(): never {
