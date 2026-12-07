@@ -10,12 +10,17 @@ import {
   ref
 } from 'vue'
 import { VueWrapper, enableAutoUnmount, flushPromises, mount } from '../../src'
+import ScriptSetupWithSlottedChild from '../components/ScriptSetupWithSlottedChild.vue'
+import TemplateOnly from '../components/TemplateOnly.vue'
 import CommentedCounter from './CommentedCounter.vue'
 import CommentedMultiRootCounter from './CommentedMultiRootCounter.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
+import DiscoveryAlias from './DiscoveryAlias.vue'
+import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import DiscoveryScopes from './DiscoveryScopes.vue'
+import DiscoveryVdomSlot from './DiscoveryVdomSlot.vue'
 import RecursiveRoot from './RecursiveRoot.vue'
 
 const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
@@ -200,10 +205,20 @@ describe('Vapor component discovery', () => {
   })
 
   // <!-- <i>item</i> -->
-  const Item = defineComponent({ render: () => h('i', 'item') })
-  // <!-- <article><Item /><Counter label="through VDOM" /></article> -->
+  const Item = defineComponent({
+    name: 'Counter',
+    render: () => h('i', 'item')
+  })
+  const LocalItem = { render: () => h('b', 'local') }
+  // <!-- <article><Item /><Counter label="through VDOM" /><LocalItem /></article> -->
   const Bridge = {
-    render: () => h('article', [h(Item), h(Counter, { label: 'through VDOM' })])
+    components: { Item, OtherLocalName: LocalItem, LocalItem },
+    render: () =>
+      h('article', [
+        h(Item),
+        h(Counter, { label: 'through VDOM' }),
+        h(LocalItem)
+      ])
   }
 
   test('limits child lookups to its subtree across the interop boundary', () => {
@@ -224,6 +239,124 @@ describe('Vapor component discovery', () => {
     expect(root.findAllComponents(Item)).toHaveLength(2)
     expect(scope.getComponent(Item).text()).toBe('item')
     expect(scope.findAllComponents(Item)).toHaveLength(1)
+  })
+
+  test('matches each descendant’s own name without changing definition lookup', () => {
+    const root = mount(DiscoveryScopes, {
+      experimentalVapor: true,
+      props: { showScope: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const scope = root.getComponent(DiscoveryParent)
+    assert(!(scope instanceof VueWrapper))
+
+    // Counter gets its name from the SFC; Item declares the same name explicitly.
+    const selector = { name: 'counter' }
+    expect(root.findComponent(selector).text()).toBe('outside:0')
+    expect(root.getComponent(selector).text()).toBe('outside:0')
+    expect(root.findAllComponents(selector).map(child => child.text())).toEqual(
+      [
+        'outside:0',
+        'inside:0',
+        'item',
+        'through VDOM:0',
+        'item',
+        'through VDOM:0'
+      ]
+    )
+    expect(scope.findComponent(selector).text()).toBe('inside:0')
+    expect(scope.getComponent(selector).text()).toBe('inside:0')
+    expect(
+      scope.findAllComponents(selector).map(child => child.text())
+    ).toEqual(['inside:0', 'item', 'through VDOM:0'])
+    expect(scope.findAllComponents(Item).map(child => child.text())).toEqual([
+      'item'
+    ])
+    expect(scope.findComponent({ name: 'discovery-parent' }).exists()).toBe(
+      false
+    )
+    expect(scope.findComponent({ name: 'Item' }).exists()).toBe(false)
+    expect(scope.getComponent({ name: 'local-item' }).text()).toBe('local')
+    expect(root.findAllComponents({ name: 'Bridge' })).toHaveLength(2)
+  })
+
+  test('matches a definition with an inherited render method by identity', () => {
+    const Same = () => h('i', 'functional')
+    class Options {
+      name = 'Same'
+      render() {
+        return h('b', 'options')
+      }
+    }
+    const definition = new Options()
+    const Bridge = { render: () => h('div', [h(Same), h(definition)]) }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    expect(root.getComponent({ name: 'Same' }).text()).toBe('functional')
+    expect(root.getComponent(definition).text()).toBe('options')
+  })
+
+  test.each([
+    ['Vapor parent', DiscoveryAlias, 'template-only', 'Template only'],
+    [
+      'Vapor parent (getter)',
+      DiscoveryAlias,
+      'direct-alias',
+      'anonymous widget'
+    ],
+    [
+      'VDOM slot owner',
+      ScriptSetupWithSlottedChild,
+      'template-only',
+      'Template only'
+    ],
+    [
+      'VDOM slot owner (Vapor child)',
+      DiscoveryVdomSlot,
+      'vapor-alias',
+      'anonymous Vapor'
+    ]
+  ] as const)(
+    'finds an unnamed child by its import alias in a %s',
+    (_, Bridge, name, text) => {
+      const root = mount(DiscoveryParent, {
+        experimentalVapor: true,
+        props: { ids: [], mixed: true },
+        global: { plugins: [interop], components: { Bridge } }
+      })
+
+      expect(root.getComponent({ name }).text()).toBe(text)
+    }
+  )
+
+  test('uses definition lookup for a slot provider alias unavailable through a native Vapor outlet', () => {
+    const root = mount(DiscoveryAlias, {
+      experimentalVapor: true,
+      global: { plugins: [interop] }
+    })
+
+    const outlet = root.getComponent(DiscoveryOutlet)
+    assert(!(outlet instanceof VueWrapper))
+    const instances = root.findAllComponents(TemplateOnly)
+    expect(instances).toHaveLength(2)
+    const slotted = outlet.getComponent(TemplateOnly).element
+    const direct = instances.find(child => child.element !== slotted)
+    assert(direct)
+    expect(outlet.findAllComponents(TemplateOnly)).toHaveLength(1)
+    expect(outlet.findComponent({ name: 'slotted-alias' }).exists()).toBe(false)
+
+    // Aliases match by definition: both aliases find only the directly rendered instance.
+    for (const name of ['template-only', 'slotted-alias']) {
+      const matches = root.findAllComponents({ name })
+      // Compare identity: both instances render equal nodes.
+      expect(matches.map(child => child.element === direct.element)).toEqual([
+        true
+      ])
+    }
   })
 
   test('does not search a replacement subtree through a removed Vapor wrapper', async () => {
@@ -358,6 +491,7 @@ describe('Vapor component discovery', () => {
   test('returns a DOM wrapper for a functional VDOM child', () => {
     // <!-- <article>functional</article> -->
     const Bridge = () => h('article', 'functional')
+    Bridge.displayName = 'FunctionalChild'
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: [], mixed: true },
@@ -368,6 +502,9 @@ describe('Vapor component discovery', () => {
     const child = root.getComponent(Bridge)
     expect(child.element).toBe(root.get('article').element)
     expect(child).not.toHaveProperty('vm')
+    const namedChild = root.getComponent({ name: 'functional-child' })
+    expect(namedChild.element).toBe(child.element)
+    expect(namedChild).not.toHaveProperty('vm')
   })
 
   test('lists VDOM matches only while their Vapor branch is mounted', async () => {
