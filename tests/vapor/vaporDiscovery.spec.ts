@@ -11,6 +11,7 @@ import {
 } from 'vue'
 import { VueWrapper, enableAutoUnmount, flushPromises, mount } from '../../src'
 import CommentedCounter from './CommentedCounter.vue'
+import CommentedMultiRootCounter from './CommentedMultiRootCounter.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
@@ -59,6 +60,21 @@ describe('Vapor component discovery', () => {
     expect(child.get('button').text()).toBe('1')
     expect(child.element).toBe(child.get('button').element)
     expect(child.html({ raw: true })).toBe('<!--note--><button>1</button>')
+  })
+
+  test('triggers the first rendered root of a multi-root child after a template comment', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: CommentedMultiRootCounter } }
+    })
+    const child = root.getComponent(CommentedMultiRootCounter)
+    const first = child.get('button.first')
+
+    expect(first.text()).toBe('0')
+    await child.trigger('click')
+    expect(first.text()).toBe('1')
+    expect(child.element).toBe(first.element)
   })
 
   test('exposes only the matched child’s live bindings', async () => {
