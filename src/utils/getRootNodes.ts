@@ -59,7 +59,7 @@ export function getVaporRootElement(
   if (roots.length > 1 && multiRootFallback === 'parent') {
     return roots[0]!.parentNode
   }
-  return nodes[0]
+  return roots[0] ?? nodes[0]
 }
 
 export function getRootNodes(vnode: VNode): Node[] {
