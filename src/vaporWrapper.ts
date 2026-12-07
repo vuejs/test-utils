@@ -25,10 +25,17 @@ import { createWrapperError } from './errorWrapper'
 import type { EmittedArgs, EmittedEventName } from './types'
 import { isComponent } from './utils'
 import {
+  getComponentName,
+  getComponentNameInRegistry,
+  getComponentNameInSetup,
+  getComponentRegisteredName
+} from './utils/componentName'
+import {
   getVaporRootElement,
   getVaporRootNodes,
   isVaporInstance
 } from './utils/getRootNodes'
+import { matchName } from './utils/matchName'
 import type { VueWrapper } from './vueWrapper'
 import { createVdomChildWrapper } from './wrapperFactory'
 
@@ -50,6 +57,11 @@ type StatefulMatch<C> =
   | VaporMatch<C>
 
 type AnyMatch<C> = StatefulMatch<C> | DOMWrapper<Node>
+
+// Match VDOM's API: name and options selectors expose stateful wrapper methods
+// in the types, even though a name lookup can return a functional DOMWrapper.
+// Keep both stateful wrapper types because a name cannot identify the renderer.
+type NameMatch = VaporChildWrapper<Record<string, unknown>> | VueWrapper
 
 // An erased return type can be functional or stateful. With a known return
 // type, vue-tsc's __ctx distinguishes callable SFCs from functional components,
@@ -110,7 +122,11 @@ type DiscoveryWrapper<C> = C extends { __vapor: true }
     ? ConstructorMatch<C, Instance>
     : C extends (...args: any[]) => any
       ? CallableMatch<C, ReturnType<C>>
-      : OptionsMatch<C>
+      : C extends { name: string }
+        ? { name: never } extends C
+          ? NameMatch
+          : OptionsMatch<C>
+        : OptionsMatch<C>
 
 // Repeated lookups share the same exposed proxy without keeping removed instances alive.
 const exposedVMs = new WeakMap<ObservedVaporInstance, Record<string, unknown>>()
@@ -120,6 +136,43 @@ type SuspenseOwner = {
   suspense?: VNode['suspense']
   vnode?: VNode
   subTree?: VNode
+}
+
+function getDescendantName(
+  child: ObservedChild,
+  type: VNode['type'],
+  requestedName: string
+): string {
+  const name = getComponentName(null, type)
+  if (name) return name
+
+  // A VDOM slot's render owner can differ from the instance's parent.
+  type OwnedVNode = VNode & { ctx?: ObservedChild }
+  const { vnode, interopVNode } = child as {
+    vnode?: OwnedVNode
+    interopVNode?: OwnedVNode
+  }
+  const owner = vnode?.ctx ?? interopVNode?.ctx
+  return (
+    getComponentRegisteredName(child, type, requestedName) ||
+    getComponentNameInRegistry(
+      (owner?.type as ComponentOptions | undefined)?.components,
+      type,
+      requestedName
+    ) ||
+    getComponentNameInRegistry(
+      (child.parent?.type as ComponentOptions | undefined)?.components,
+      type,
+      requestedName
+    ) ||
+    getComponentNameInSetup(owner, type, requestedName) ||
+    getComponentNameInRegistry(
+      child.appContext.app._context.components,
+      type,
+      requestedName
+    ) ||
+    ''
+  )
 }
 
 function isInHiddenSuspenseBranch(instance: ObservedChild): boolean {
@@ -188,26 +241,46 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   private *matchingComponents<T>(
     selector: T
   ): IterableIterator<DiscoveryWrapper<T>> {
-    // A named definition is valid, but a bare { name } is a name selector.
-    const isSelectorObject =
-      selector != null &&
-      typeof selector === 'object' &&
-      ('ref' in selector ||
-        ('name' in selector && Object.keys(selector).length === 1))
-    if (!isComponent(selector) || isSelectorObject) {
+    if (
+      !isComponent(selector) ||
+      (typeof selector === 'object' && 'ref' in selector)
+    ) {
       throw new Error('Component discovery is not supported for Vapor')
     }
+
+    // Only a plain name-only object is a selector. Definitions may inherit options.
+    let name: string | undefined
+    if (typeof selector === 'object' && 'name' in selector) {
+      const prototype = Object.getPrototypeOf(selector)
+      const keys = Reflect.ownKeys(selector)
+      if (
+        (prototype === Object.prototype || prototype === null) &&
+        keys.length === 1 &&
+        keys[0] === 'name'
+      ) {
+        if (typeof selector.name !== 'string') {
+          throw new Error('Component discovery is not supported for Vapor')
+        }
+        name = selector.name
+      }
+    }
+
     const descendantsByUid = this.getDescendants()
     // Map order is mount notification order, not DOM or template order.
     for (const child of descendantsByUid.values()) {
-      // Distinct component definitions can have the same name.
-      if (child.type !== selector) continue
+      const type = child.type
+      const matches =
+        name === undefined
+          ? type === selector
+          : isComponent(type) &&
+            matchName(name, getDescendantName(child, type, name))
+      if (!matches) continue
       if (!isDiscoverable(child, this.discoveryScope)) continue
 
       const wrapper = isVaporInstance(child)
         ? new VaporChildWrapper(this.mountContainer, child, descendantsByUid)
         : createVdomChildWrapper(child)
-      // Selector identity ties the generic type to the matched runtime instance.
+      // Only a definition selector ties the wrapper's bindings to the selector type.
       yield wrapper as DiscoveryWrapper<T>
     }
   }

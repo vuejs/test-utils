@@ -58,9 +58,19 @@ It requires Vue's development build or a production bundler build with
 `emitted()` throws.
 
 On native Vapor root and child wrappers, component discovery matches descendants
-by exact component definition. A child wrapper searches only its own subtree,
-not itself or its siblings. Install `vaporInteropPlugin` in `global.plugins` to
-render and discover VDOM descendants. `findComponent(Child)`
+by exact component definition or by name, for example
+`findComponent({ name: 'MyCounter' })`. Name selectors accept PascalCase,
+camelCase and kebab-case. They use the component's own name (including the
+inferred SFC name) first. For unnamed components, lookup can use a local or
+global registration alias or a `<script setup>` import alias. An alias matches
+the component definition in the relevant registry or setup bindings, regardless
+of the tag used to render the instance. Inlined templates can omit import
+bindings, and native Vapor slot outlets don't expose the slot provider for alias
+lookup.
+
+A child wrapper searches only its own subtree, not itself or its siblings.
+Install `vaporInteropPlugin` in `global.plugins` to render and discover VDOM
+descendants. `findComponent(Child)`
 returns the first live match or an empty wrapper; `getComponent(Child)` returns
 the same match or throws.
 `findAllComponents(Child)` returns one wrapper per live match, even if instances
@@ -78,12 +88,18 @@ renderer. Ambiguous SFCs and options return a union: common method shapes are
 callable without narrowing, but unsupported Vapor operations still throw and
 `vm` does not promise VDOM internals. For an ambiguous discovery result,
 narrow with `child instanceof VueWrapper` before chaining component discovery:
-the two renderers have different selector overloads. Broad selectors that could
-be functional VDOM components also include `DOMWrapper`, which has no `vm`;
-narrow those results with `'vm' in child` before using component-only methods.
+the two renderers have different selector overloads.
 
-Component lookup by name, ref, or CSS, ref selectors for DOM queries, shallow/stubs,
-mounting-option slots/data/mixins/mocks and SSR are also unsupported.
+Name selectors cannot infer exposed bindings. To match VDOM discovery's API,
+the types for `{ name }` and `ComponentOptions` selectors expose `vm` and
+`props()`. A name lookup that matches a functional VDOM component still returns
+a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
+and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
+before using component-only methods when a functional match is possible.
+
+Component lookup by ref or bare string (including CSS), ref selectors for DOM
+queries, shallow/stubs, mounting-option slots/data/mixins/mocks and SSR are also
+unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
 in `config.global` for VDOM tests (mocks, mixins, stubs and
