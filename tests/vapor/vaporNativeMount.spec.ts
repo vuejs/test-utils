@@ -617,16 +617,12 @@ describe('Vapor native mount', () => {
     })
 
     test.each(['findComponent', 'getComponent', 'findAllComponents'] as const)(
-      '%s rejects non-definition selectors on a native Vapor wrapper',
+      '%s rejects CSS and ref selectors on a native Vapor wrapper',
       method => {
         const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 
         // These are unsupported selector forms, not valid queries with no match.
-        for (const selector of [
-          'button',
-          { name: 'Counter' },
-          { ref: 'child' }
-        ]) {
+        for (const selector of ['button', { ref: 'child' }]) {
           expect(() => wrapper[method](selector)).toThrow(
             'Component discovery is not supported for Vapor'
           )

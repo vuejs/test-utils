@@ -139,11 +139,32 @@ expectType<VueWrapper<InstanceType<typeof Component>>>(
 )
 expectType<string>(wrapper.getComponent(Component).props('label'))
 
+// Like VDOM name selectors, these types expose stateful wrapper methods even
+// though a functional match can return a DOMWrapper at runtime.
+const selector = { name: 'Counter' }
+const named = wrapper.findComponent(selector)
+const namedChild = vaporChild.getComponent(selector)
+expectType<string>(named.text())
+expectType<string>(namedChild.text())
+expectType<unknown>(named.vm)
+namedChild.props()
+// @ts-expect-error getComponent already guarantees a match.
+namedChild.exists()
+for (const child of vaporChild.findAllComponents(selector)) {
+  expectType<unknown>(child.vm)
+  if (!(child instanceof VueWrapper)) {
+    expectType<Record<string, unknown>>(child.vm)
+    // @ts-expect-error The name does not establish what a Vapor child exposes.
+    expectType<number>(child.vm.count)
+  }
+}
+
 const PlainChild = {
+  name: 'Counter',
   props: { label: { type: String, required: true as const } },
   setup: () => ({ count: 1 }),
   render: () => h('span')
-}
+} satisfies ComponentOptions
 const plainChild = wrapper.getComponent(PlainChild)
 expectType<string>(plainChild.props('label'))
 expectType<number>(plainChild.vm.count)
@@ -168,18 +189,29 @@ expectType<Record<string, unknown[]>>(
   wrapper.findComponent(SlottedGenericSfc).emitted()
 )
 
-// Inherited rendering and widened options types do not identify the renderer.
+// An explicit extends option rules out a name-only selector, even though it
+// does not tell us which renderer mounted the definition.
 const Inherited = { extends: { render: () => h('article') } }
-declare const Options: ComponentOptions
 const inherited = wrapper.findComponent(Inherited)
-const options = wrapper.getComponent(Options)
 inherited.props()
-options.props()
 // @ts-expect-error Options may be Vapor; vm is not always a public VDOM instance.
 expectType<unknown>(inherited.vm.$el)
 for (const child of wrapper.findAllComponents(Inherited)) {
   child.props()
 }
+
+// Widened options keep the VDOM API even when the value is a name selector.
+const options: ComponentOptions = { name: 'Counter' }
+const erasedOptions: Pick<ComponentOptions, 'render'> = options
+const byOptions = wrapper.getComponent(options)
+expectType<unknown>(byOptions.vm)
+byOptions.props()
+wrapper.getComponent(erasedOptions).props()
+
+const optionalRender: { name: 'Counter'; render?: () => VNode } = {
+  name: 'Counter'
+}
+expectType<unknown>(wrapper.findComponent(optionalRender).vm)
 
 // A broadly typed definition may also be a functional VDOM component.
 declare const AnyComponent: Component
