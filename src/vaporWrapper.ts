@@ -4,7 +4,6 @@ import {
   type ComponentPublicInstance,
   type CreateComponentPublicInstance,
   type ExtractPropTypes,
-  type FunctionalComponent,
   type VNode,
   nextTick,
   proxyRefs
@@ -109,7 +108,7 @@ type DiscoveryWrapper<C> = C extends { __vapor: true }
   ? VaporMatch<C>
   : C extends new (...args: any[]) => infer Instance
     ? ConstructorMatch<C, Instance>
-    : C extends FunctionalComponent<any>
+    : C extends (...args: any[]) => any
       ? CallableMatch<C, ReturnType<C>>
       : OptionsMatch<C>
 
