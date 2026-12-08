@@ -18,6 +18,7 @@ import type { VaporChildWrapper } from '../src/vaporWrapper'
 import Counter from '../tests/vapor/Counter.vue'
 import DiscoveryParent from '../tests/vapor/DiscoveryParent.vue'
 import EventRoot from '../tests/vapor/EventRoot.vue'
+import SlottedGenericSfc from './SlottedGenericSfc.vue'
 
 // No Vue 3.6-only types: published declarations must also work on Vue 3.5.
 declare const Component: DefineComponent<{ label: string }>
@@ -157,6 +158,15 @@ expectType<string>(plainChild.vm.count)
 
 declare const Functional: (props: { label: string }) => VNode
 expectType<DOMWrapper<Node>[]>(wrapper.findAllComponents(Functional))
+
+// A generic SFC with required slots is not assignable to FunctionalComponent.
+// Its `__ctx` return type should still resolve to a stateful wrapper.
+expectType<unknown[][] | undefined>(
+  wrapper.getComponent(SlottedGenericSfc).emitted('select')
+)
+expectType<Record<string, unknown[]>>(
+  wrapper.findComponent(SlottedGenericSfc).emitted()
+)
 
 // Inherited rendering and widened options types do not identify the renderer.
 const Inherited = { extends: { render: () => h('article') } }
