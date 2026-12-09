@@ -73,12 +73,7 @@ export default abstract class BaseWrapper<
   find<T extends Node = Node>(selector: string | RefSelector): DOMWrapper<T>
   find(selector: string | RefSelector): DOMWrapper<Node> {
     if (typeof selector === 'object' && 'ref' in selector) {
-      const currentComponent = this.getCurrentComponent()
-      if (!currentComponent) {
-        return createWrapperError('DOMWrapper')
-      }
-
-      let result = currentComponent.refs[selector.ref]
+      let result = this.getComponentRefs()?.[selector.ref]
 
       // When using ref inside v-for, then refs contains array of component instances and nodes
       if (Array.isArray(result)) {
@@ -348,7 +343,9 @@ export default abstract class BaseWrapper<
       return result
     }
 
-    throw new Error(`Unable to get ${selector} within: ${this.html()}`)
+    const target =
+      typeof selector === 'string' ? selector : `ref ${selector.ref}`
+    throw new Error(`Unable to get ${target} within: ${this.html()}`)
   }
 
   getComponent<T extends never>(selector: string): Omit<WrapperLike, 'exists'>
@@ -426,6 +423,10 @@ export default abstract class BaseWrapper<
   }
 
   protected abstract getCurrentComponent(): ComponentInternalInstance | void
+
+  protected getComponentRefs(): Record<string, unknown> | undefined {
+    return this.getCurrentComponent()?.refs
+  }
 
   async trigger(
     eventString: DomEventNameWithModifier,

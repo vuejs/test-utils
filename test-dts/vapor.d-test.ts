@@ -139,6 +139,19 @@ expectType<VueWrapper<InstanceType<typeof Component>>>(
 )
 expectType<string>(wrapper.getComponent(Component).props('label'))
 
+expectType<DOMWrapper<Node>>(wrapper.find({ ref: 'button' }))
+expectType<Node>(vaporChild.get({ ref: 'button' }).element)
+type CssMatch =
+  | VaporChildWrapper<Record<string, unknown>>
+  | VueWrapper
+  | DOMWrapper<Element>
+expectType<CssMatch>(wrapper.findComponent('.counter'))
+expectType<CssMatch[]>(vaporChild.findAllComponents('.counter'))
+const cssChild = vaporChild.getComponent('.counter')
+expectType<string>(cssChild.text())
+// @ts-expect-error CSS can match a functional child without vm.
+expectType<unknown>(cssChild.vm)
+
 // Like VDOM name selectors, these types expose stateful wrapper methods even
 // though a functional match can return a DOMWrapper at runtime.
 const selector = { name: 'Counter' }
