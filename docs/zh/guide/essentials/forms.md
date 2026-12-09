@@ -363,7 +363,7 @@ const handleSubmit = () => {
 
 <template>
   <form @submit.prevent="handleSubmit">
-    <v-textarea v-model="description" ref="description" />
+    <v-textarea v-model="description" ref="descriptionField" />
     <button type="submit">Send</button>
   </form>
 </template>
@@ -376,7 +376,7 @@ test('emits textarea value on submit', async () => {
   const wrapper = mount(CustomTextarea)
   const description = 'Some very long text...'
 
-  await wrapper.findComponent({ ref: 'description' }).setValue(description)
+  await wrapper.findComponent({ ref: 'descriptionField' }).setValue(description)
 
   wrapper.find('form').trigger('submit')
 

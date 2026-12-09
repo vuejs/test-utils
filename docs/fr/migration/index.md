@@ -53,7 +53,7 @@ import { createLocalVue, mount } from '@vue/test-utils';
 const App = {
   computed: {
     count() {
-      return this.$state.count;
+      return this.$store.state.count;
     },
   },
 };
@@ -79,7 +79,7 @@ import { mount } from '@vue/test-utils';
 const App = {
   computed: {
     count() {
-      return this.$state.count;
+      return this.$store.state.count;
     },
   },
 };

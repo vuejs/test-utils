@@ -53,7 +53,7 @@ import { createLocalVue, mount } from '@vue/test-utils'
 const App = {
   computed: {
     count() {
-      return this.$state.count
+      return this.$store.state.count
     }
   }
 }
@@ -61,13 +61,11 @@ const App = {
 const localVue = createLocalVue()
 localVue.use(Vuex)
 const store = new Vuex.Store({
-  state: {
-    return { count: 1 }
-  }
+  state: { count: 1 }
 })
 
 const wrapper = mount(App, {
-  store
+  store,
   localVue
 })
 ```
@@ -81,7 +79,7 @@ import { mount } from '@vue/test-utils'
 const App = {
   computed: {
     count() {
-      return this.$state.count
+      return this.$store.state.count
     }
   }
 }

@@ -390,7 +390,7 @@ jest.mock('vue-router', () => ({
   }))
 }))
 
-test('allows authenticated user to edit a post', () => {
+test('allows authenticated user to edit a post', async () => {
   useRoute.mockImplementationOnce(() => ({
     params: {
       id: 1
@@ -407,7 +407,7 @@ test('allows authenticated user to edit a post', () => {
       isAuthenticated: true
     },
     global: {
-      stubs: ["router-link", "router-view"], // Stubs for router-link and router-view in case they're rendered in your template
+      stubs: ['router-link', 'router-view'] // Stubs for router-link and router-view in case they're rendered in your template
     }
   })
 
@@ -417,7 +417,7 @@ test('allows authenticated user to edit a post', () => {
   expect(push).toHaveBeenCalledWith('/posts/1/edit')
 })
 
-test('redirect an unauthenticated user to 404', () => {
+test('redirect an unauthenticated user to 404', async () => {
   useRoute.mockImplementationOnce(() => ({
     params: {
       id: 1
@@ -432,9 +432,9 @@ test('redirect an unauthenticated user to 404', () => {
   const wrapper = mount(Component, {
     props: {
       isAuthenticated: false
-    }
+    },
     global: {
-      stubs: ["router-link", "router-view"], // Stubs for router-link and router-view in case they're rendered in your template
+      stubs: ['router-link', 'router-view'] // Stubs for router-link and router-view in case they're rendered in your template
     }
   })
 
