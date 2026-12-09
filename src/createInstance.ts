@@ -196,7 +196,6 @@ function createVaporInstance(
   const app = createVaporApp(originalComponent, { $: [() => props] })
   const global = mergeGlobalProperties(options.global)
   configureApp(app, { ...global, mixins: [], stubs: {} })
-  attachEmitListener(app)
   return { app, props, componentRef: null }
 }
 

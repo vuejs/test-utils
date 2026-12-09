@@ -61,6 +61,16 @@ type VaporDevtoolsState = {
   children: Map<number, ObservedChild>
 }
 const vaporApps = new WeakMap<App, VaporDevtoolsState>()
+// All live VTU Vapor mounts share one global slot. Unmounting one must not
+// remove the bridge while another wrapper still relies on it.
+let activeVaporMounts = 0
+let vaporBridge: typeof recorder | undefined
+// Test cleanup can restore a bridge after VTU has released it. Keep its
+// original target for as long as someone still holds the bridge.
+const bridgeTargets = new WeakMap<
+  object,
+  { previous: typeof devtools | undefined; hadOwnHook: boolean }
+>()
 
 export function getVaporAppDescendants(
   app: App
@@ -123,20 +133,70 @@ export function listenToVaporNativeEvents(app: App, roots: Node[]) {
   app.onUnmount(cleanup)
 }
 
-export const attachEmitListener = (vaporApp?: App) => {
-  if (vaporApp) {
-    const state: VaporDevtoolsState = {
-      supported: false,
-      history: new WeakMap(),
-      children: new Map()
-    }
-    vaporApps.set(vaporApp, state)
-    vaporApp.onUnmount(() => {
-      state.history = undefined
-      state.children.clear()
-    })
+export const attachEmitListener = () => {
+  setDevtoolsHook(recorder as typeof devtools, {})
+}
+
+export function attachVaporEmitListener(app: App) {
+  const state: VaporDevtoolsState = {
+    supported: false,
+    history: new WeakMap(),
+    children: new Map()
   }
-  setDevtoolsHook(createDevTools(), {})
+  vaporApps.set(app, state)
+  app.onUnmount(() => {
+    state.history = undefined
+    state.children.clear()
+  })
+
+  const target = getGlobalThis()
+  const current = target.__VUE_DEVTOOLS_GLOBAL_HOOK__
+  if (!vaporBridge || current !== vaporBridge) {
+    // Never wrap a restored VTU bridge as if it were an external hook: both
+    // bridges would use the same recorder and forward events back to it.
+    const original = bridgeTargets.get(current) ?? {
+      previous: current,
+      hadOwnHook: Object.prototype.hasOwnProperty.call(
+        target,
+        '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+      )
+    }
+    // Vue reloads this slot on every createVaporApp(), even outside VTU.
+    const bridge = { ...recorder }
+    Object.setPrototypeOf(bridge, original.previous ?? null)
+    bridgeTargets.set(bridge, original)
+    vaporBridge = target.__VUE_DEVTOOLS_GLOBAL_HOOK__ = bridge
+  }
+  activeVaporMounts++
+  // Publishing the bridge protects future app creation. Set the runtime sink
+  // now as well, since Vue created this app before we published the bridge.
+  attachEmitListener()
+
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    if (--activeVaporMounts !== 0) return
+    const bridge = vaporBridge!
+    vaporBridge = undefined
+    // Leave a hook installed by someone else during the mount untouched.
+    if (target.__VUE_DEVTOOLS_GLOBAL_HOOK__ !== bridge) return
+    const { previous, hadOwnHook } = bridgeTargets.get(bridge)!
+    if (hadOwnHook) target.__VUE_DEVTOOLS_GLOBAL_HOOK__ = previous
+    else delete target.__VUE_DEVTOOLS_GLOBAL_HOOK__
+  }
+
+  const unmount = app.unmount
+  app.unmount = () => {
+    try {
+      unmount()
+    } finally {
+      // Vue runs onUnmount callbacks before removing child instances. Keep
+      // forwarding their removal events until teardown finishes or throws.
+      release()
+    }
+  }
+  return release
 }
 
 function singleElementRoot(rootNodes: readonly Node[]) {
@@ -259,31 +319,31 @@ function recordVaporEvent(
   calls.push(args)
 }
 
-// Record events for VTU and preserve forwarding to external DevTools.
-function createDevTools(): any {
-  return {
-    emit(eventType, ...payload) {
-      captureDevtoolsEvent(eventType, payload)
-      getGlobalThis().__VUE_DEVTOOLS_GLOBAL_HOOK__?.emit?.(
-        eventType,
-        ...payload
-      )
-    },
-    cleanupBuffer(component) {
-      // This runs even when the downstream hook suppresses component:removed.
-      const { appContext, uid, root } = component as ComponentInternalInstance
-      const state = vaporApps.get(appContext.app)
-      if (state) {
-        state.children.delete(uid)
-        // Native Vapor roots don't go through VueWrapper.unmount().
-        if (component === root) removeEventHistoryForRoot(uid)
-      }
-      const hook = getGlobalThis().__VUE_DEVTOOLS_GLOBAL_HOOK__
-      // Vue only emits `component:removed` to hooks implementing cleanupBuffer
-      return hook?.cleanupBuffer ? hook.cleanupBuffer(component) : true
-    }
-  } as Partial<typeof devtools>
+function getDownstreamHook(): typeof devtools | undefined {
+  const hook = getGlobalThis().__VUE_DEVTOOLS_GLOBAL_HOOK__
+  // Forward to a bridge's original hook, even if that hook was absent.
+  const original = bridgeTargets.get(hook)
+  return original ? original.previous : hook
 }
+
+const recorder = {
+  emit(eventType, ...payload) {
+    captureDevtoolsEvent(eventType, payload)
+    getDownstreamHook()?.emit?.(eventType, ...payload)
+  },
+  cleanupBuffer(component) {
+    // This runs even when the downstream hook suppresses component:removed.
+    const { appContext, uid, root } = component as ComponentInternalInstance
+    const state = vaporApps.get(appContext.app)
+    if (state) {
+      state.children.delete(uid)
+      // Native Vapor roots don't go through VueWrapper.unmount().
+      if (component === root) removeEventHistoryForRoot(uid)
+    }
+    // Vue only emits `component:removed` to hooks implementing cleanupBuffer
+    return getDownstreamHook()?.cleanupBuffer?.(component) ?? true
+  }
+} satisfies Pick<typeof devtools, 'emit' | 'cleanupBuffer'>
 
 export const recordEvent = (
   vm: ComponentInternalInstance,

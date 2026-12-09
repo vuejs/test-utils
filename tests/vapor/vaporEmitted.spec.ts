@@ -1,4 +1,5 @@
 import { afterEach, assert, describe, expect, test, vi } from 'vitest'
+import { createVaporApp } from 'vue'
 import { enableAutoUnmount, mount } from '../../src'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
@@ -75,6 +76,88 @@ describe('Vapor emitted', () => {
     expect(wrapper.emitted('focus')).toEqual([[focus]])
   })
 
+  test('keeps recording when another Vapor app is created outside VTU', async () => {
+    const hook = {
+      emit: vi.fn<(event: string, ...payload: unknown[]) => void>(),
+      cleanupBuffer: () => false
+    }
+    vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', hook)
+
+    try {
+      const first = mount(Counter, {
+        experimentalVapor: true,
+        props: { label: 'First' }
+      })
+      const second = mount(DiscoveryParent, {
+        experimentalVapor: true,
+        props: { ids: ['before'] },
+        global: { components: { Bridge: EventRoot } }
+      })
+      await first.get('button').trigger('click')
+      expect(
+        second.findAllComponents(Counter).map(child => child.text())
+      ).toEqual(['before:0'])
+
+      // App creation alone resets Vue's runtime hook, even without a mount.
+      createVaporApp(Counter)
+      await first.get('button').trigger('click')
+      await second.setProps({ ids: ['after'] })
+
+      expect(first.emitted('change')).toEqual([[1], [2]])
+      expect(
+        second.findAllComponents(Counter).map(child => child.text())
+      ).toEqual(['after:0'])
+      const events = hook.emit.mock.calls.map(([event]) => event)
+      expect(events.filter(event => event === 'component:emit')).toHaveLength(2)
+      expect(events).toContain('component:removed')
+
+      first.unmount()
+      createVaporApp(Counter)
+      await second.get('button').trigger('click')
+      expect(second.getComponent(Counter).emitted('change')).toEqual([[1]])
+      second.unmount()
+      expect(Reflect.get(globalThis, '__VUE_DEVTOOLS_GLOBAL_HOOK__')).toBe(hook)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('records events after a global stub restores an old VTU hook', async () => {
+    const key = '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    const first = mount(Counter, {
+      experimentalVapor: true,
+      props: { label: 'First' }
+    })
+
+    // Vitest saves the live bridge, then restores it after its owner unmounts.
+    vi.stubGlobal(key, { emit() {} })
+    try {
+      first.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    try {
+      const vdom = mount({ emits: ['change'], template: '<div />' })
+      vdom.vm.$emit('change', 'vdom')
+      expect(vdom.emitted('change')).toEqual([['vdom']])
+
+      const vapor = mount(Counter, {
+        experimentalVapor: true,
+        props: { label: 'Next' }
+      })
+      createVaporApp(Counter)
+      await vapor.get('button').trigger('click')
+      expect(vapor.emitted('change')).toEqual([[1]])
+      vapor.unmount()
+      expect(Object.getOwnPropertyDescriptor(globalThis, key)).toEqual(original)
+    } finally {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
   test('isolates history per mount without changing mount listeners', async () => {
     const onChange = vi.fn<(value: number) => void>()
     const first = mount(Counter, {
@@ -85,6 +168,7 @@ describe('Vapor emitted', () => {
       experimentalVapor: true,
       props: { label: 'Second' }
     })
+    createVaporApp(Counter)
     expect(first.emitted()).toEqual({})
     await first.get('button').trigger('click')
     await first.get('button').trigger('click')
