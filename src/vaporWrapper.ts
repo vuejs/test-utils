@@ -400,6 +400,7 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
     throw new Error('emit is not supported for Vapor')
   }
 
+  /** @deprecated Vapor does not support setData(). Use a DOM interaction or an exposed public method instead. */
   setData(_data?: Record<string, unknown>): never {
     throw new Error('setData is not supported for Vapor')
   }

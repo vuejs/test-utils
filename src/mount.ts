@@ -54,6 +54,7 @@ type VaporMountingOptions<P> = Pick<
   MountingOptions<P>,
   'attachTo' | 'attrs' | 'props' | 'propsData'
 > & {
+  data?: never
   experimentalVapor: true
   shallow?: false
   slots?: never
