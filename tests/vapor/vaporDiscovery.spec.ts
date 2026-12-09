@@ -44,6 +44,11 @@ describe('Vapor component discovery', () => {
     assert(!(scope instanceof VueWrapper))
     expect(root.getComponent({ ref: 'counter' }).text()).toBe('outside:0')
     expect(scope.findComponent({ ref: 'counter' }).text()).toBe('inside:0')
+    expect(root.find({ ref: 'scope' }).exists()).toBe(false)
+    expect(root.find({ ref: 'output' }).exists()).toBe(false)
+    expect(scope.get({ ref: 'output' }).element).toBe(
+      scope.get('output').element
+    )
     expect(root.findComponent({ ref: 'bridge' }).exists()).toBe(false)
     expect(scope.findComponent({ ref: 'output' }).exists()).toBe(false)
     const bridge = scope.getComponent({ ref: 'bridge' })
@@ -255,6 +260,55 @@ describe('Vapor component discovery', () => {
     for (const child of children) {
       expect(child.element).toBe(root.get('span').element)
     }
+
+    // CSS selects the outermost descendant sharing the element; it never selects itself.
+    const outer = children.find(child => child.vm.depth === 1)
+    assert(outer && !(outer instanceof VueWrapper))
+    expect(root.findAllComponents('span')).toHaveLength(1)
+    const match = root.getComponent('span')
+    assert('vm' in match)
+    expect(match.vm).toBe(outer.vm)
+    const nested = outer.getComponent('span')
+    assert('vm' in nested)
+    expect(nested.vm).toHaveProperty('depth', 0)
+  })
+
+  test('matches CSS against component root elements in mount order', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'], mixed: true },
+      global: { components: { Bridge: CommentedMultiRootCounter } }
+    })
+
+    await root.setProps({ ids: ['second', 'first'] })
+    expect(
+      root.findAllComponents('.counter').map(child => child.text())
+    ).toEqual(['first:0', 'second:0'])
+    expect(root.findComponent('.counter').text()).toBe('first:0')
+    expect(root.findComponent('.counter button').exists()).toBe(false)
+    expect(() => root.getComponent('.counter button')).toThrow(
+      'Unable to get component with selector .counter button'
+    )
+    // The matching button is the second element root of the component.
+    expect(root.getComponent('button:not(.first)').text()).toBe('0second')
+    expect(root.findAllComponents('button')).toHaveLength(1)
+  })
+
+  test('returns a nested CSS match before its ancestor on different roots', () => {
+    const root = mount(DiscoveryScopes, {
+      experimentalVapor: true,
+      props: { showScope: true },
+      global: { components: { Bridge: CommentedCounter } }
+    })
+    const selector = 'div, [aria-label="inside"]'
+    const inner = root.get('[aria-label="inside"]').element
+    const outer = root.getComponent({ ref: 'scope' }).element
+
+    expect(
+      root.findAllComponents(selector).map(child => child.element)
+    ).toEqual([inner, outer])
+    expect(root.findComponent(selector).element).toBe(inner)
+    expect(root.getComponent(selector).element).toBe(inner)
   })
 
   test('finds a nested instance but never the scope itself, even with a shared DOM root', () => {
@@ -578,6 +632,9 @@ describe('Vapor component discovery', () => {
     const namedChild = root.getComponent({ name: 'functional-child' })
     expect(namedChild.element).toBe(child.element)
     expect(namedChild).not.toHaveProperty('vm')
+    const cssChild = root.getComponent('article')
+    expect(cssChild.element).toBe(child.element)
+    expect(cssChild).not.toHaveProperty('vm')
   })
 
   test('lists VDOM matches only while their Vapor branch is mounted', async () => {
@@ -657,6 +714,7 @@ describe('Vapor component discovery', () => {
     expect(root.find('article').exists()).toBe(false)
     expect(root.findComponent(Cached).exists()).toBe(false)
     expect(root.findComponent(Counter).exists()).toBe(false)
+    expect(root.findAllComponents('.counter')).toEqual([])
     expect(() => root.getComponent(Counter)).toThrow(
       'Unable to get specified component'
     )

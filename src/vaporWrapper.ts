@@ -35,6 +35,7 @@ import {
   getVaporRootNodes,
   isVaporInstance
 } from './utils/getRootNodes'
+import { isElement } from './utils/isElement'
 import { matchName } from './utils/matchName'
 import type { VueWrapper } from './vueWrapper'
 import { createVdomChildWrapper, createVueWrapper } from './wrapperFactory'
@@ -64,6 +65,8 @@ type AnyMatch<C> = StatefulMatch<C> | DOMWrapper<Node>
 type StatefulSelectorMatch =
   | VaporChildWrapper<Record<string, unknown>>
   | VueWrapper
+
+type CssMatch = StatefulSelectorMatch | DOMWrapper<Element>
 
 // An erased return type can be functional or stateful. With a known return
 // type, vue-tsc's __ctx distinguishes callable SFCs from functional components,
@@ -118,19 +121,21 @@ type ConstructorMatch<C, Instance> = Instance extends ComponentPublicInstance
   : VaporMatch<C>
 
 // An explicit Vapor marker takes precedence over the selector's type shape.
-type DiscoveryWrapper<C> = C extends { __vapor: true }
-  ? VaporMatch<C>
-  : C extends new (...args: any[]) => infer Instance
-    ? ConstructorMatch<C, Instance>
-    : C extends (...args: any[]) => any
-      ? CallableMatch<C, ReturnType<C>>
-      : C extends RefSelector
-        ? StatefulSelectorMatch
-        : C extends { name: string }
-          ? { name: never } extends C
-            ? StatefulSelectorMatch
+type DiscoveryWrapper<C> = C extends string
+  ? CssMatch
+  : C extends { __vapor: true }
+    ? VaporMatch<C>
+    : C extends new (...args: any[]) => infer Instance
+      ? ConstructorMatch<C, Instance>
+      : C extends (...args: any[]) => any
+        ? CallableMatch<C, ReturnType<C>>
+        : C extends RefSelector
+          ? StatefulSelectorMatch
+          : C extends { name: string }
+            ? { name: never } extends C
+              ? StatefulSelectorMatch
+              : OptionsMatch<C>
             : OptionsMatch<C>
-          : OptionsMatch<C>
 
 // Repeated lookups share the same exposed proxy without keeping removed instances alive.
 const exposedVMs = new WeakMap<ObservedVaporInstance, Record<string, unknown>>()
@@ -218,6 +223,13 @@ function isDiscoverable(
   return inScope
 }
 
+function componentRootElements(child: ObservedChild): Element[] {
+  // VDOM CSS discovery uses vnode.el. Vapor blocks can have several roots.
+  if (isVaporInstance(child)) return getVaporRootNodes(child).filter(isElement)
+  const root = child.vnode.el
+  return root instanceof Element ? [root] : []
+}
+
 // Reuse BaseWrapper's runtime DOM behavior without inheriting its VDOM discovery
 // overloads: a Vapor lookup can return a different wrapper for the same selector.
 // Omit also turns methods into properties, so leave out exists and setValue
@@ -245,7 +257,7 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   private *matchingComponents<T>(
     selector: T
   ): IterableIterator<DiscoveryWrapper<T>> {
-    if (!isComponent(selector)) {
+    if (typeof selector !== 'string' && !isComponent(selector)) {
       throw new Error('Component discovery is not supported for Vapor')
     }
 
@@ -286,7 +298,28 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
     // Map order is mount notification order, not DOM or template order.
     for (const child of descendantsByUid.values()) {
       const type = child.type
-      if (ref) {
+      if (typeof selector === 'string') {
+        if (!isDiscoverable(child, scope)) continue
+        const matches = componentRootElements(child).some(root => {
+          if (!root.matches(selector)) return false
+
+          // Prefer the outermost indexed descendant sharing this element,
+          // even when its mount notification came after its children.
+          for (
+            let parent = child.parent as ObservedChild | null;
+            parent && parent !== scope;
+            parent = parent.parent as ObservedChild | null
+          ) {
+            if (
+              descendantsByUid.get(parent.uid) === parent &&
+              componentRootElements(parent).includes(root)
+            )
+              return false
+          }
+          return true
+        })
+        if (!matches) continue
+      } else if (ref) {
         // Vapor refs hold Vue's exposed proxy, not the wrapper's vm proxy.
         // A VDOM ref can also hold the regular public instance proxy.
         const matchesExposed = child.exposeProxy === ref
@@ -300,7 +333,8 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
         // A definition selector matches by identity, even when names coincide.
         continue
       }
-      if (!isDiscoverable(child, scope)) continue
+      if (typeof selector !== 'string' && !isDiscoverable(child, scope))
+        continue
 
       const wrapper = isVaporInstance(child)
         ? new VaporChildWrapper(this.mountContainer, child, descendantsByUid)
@@ -323,10 +357,12 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   getComponent(selector: unknown): object {
     const child = this.findComponent(selector)
     if (child.exists()) return child
-    const target =
-      selector && typeof selector === 'object' && 'ref' in selector
-        ? `component with ref ${selector.ref}`
-        : 'specified component'
+    let target = 'specified component'
+    if (typeof selector === 'string') {
+      target = `component with selector ${selector}`
+    } else if (selector && typeof selector === 'object' && 'ref' in selector) {
+      target = `component with ref ${selector.ref}`
+    }
     throw new Error(`Unable to get ${target} within: ${this.html()}`)
   }
 
@@ -337,11 +373,12 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
     return Array.from(this.matchingComponents(selector))
   }
 
-  // BaseWrapper uses this hook for DOM ref selectors, which remain unsupported.
   getCurrentComponent(): never {
-    throw new Error(
-      'DOM ref selectors are not supported for Vapor; use CSS selectors'
-    )
+    throw new Error('Vapor wrappers do not have a VDOM component instance')
+  }
+
+  protected getComponentRefs(): Record<string, unknown> | undefined {
+    return this.exists() ? this.discoveryScope?.refs : undefined
   }
 
   // Form interactions belong to the DOM wrapper for the actual input.
@@ -449,7 +486,8 @@ export class VaporWrapper<
     private readonly updateProps: (props: Record<string, unknown>) => void
   ) {
     // Discovery only needs root identity and refs, which both Vue 3.x types expose.
-    // Vue leaves _instance unset in builds without DevTools support.
+    // Vue leaves _instance unset in builds without DevTools support, so the
+    // root's DOM refs are unavailable there even though CSS DOM queries work.
     const instance = app._instance
     super(container, isVaporInstance(instance) ? instance : null)
     listenToVaporNativeEvents(app, this.getRootNodes())
