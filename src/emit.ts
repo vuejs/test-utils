@@ -40,6 +40,8 @@ export type ObservedVaporInstance = VaporInstance & {
   type: object
   appContext: { app: App }
   exposed: Record<string, unknown> | null
+  exposeProxy: object | null
+  refs: Record<string, unknown>
   parent: ObservedChild | null
   isDeactivated?: boolean
 }
