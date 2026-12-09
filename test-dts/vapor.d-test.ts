@@ -159,6 +159,19 @@ for (const child of vaporChild.findAllComponents(selector)) {
   }
 }
 
+const refSelector = { ref: 'counter' }
+const byRef = wrapper.findComponent(refSelector)
+expectType<VaporChildWrapper<Record<string, unknown>> | VueWrapper>(byRef)
+const childByRef = vaporChild.getComponent(refSelector)
+if (!(childByRef instanceof VueWrapper)) {
+  expectType<unknown>(childByRef.vm.count)
+}
+// @ts-expect-error getComponent already guarantees a match.
+childByRef.exists()
+// Shared helpers can forward generic selectors without narrowing first.
+const findAll = <T>(selector: T) => wrapper.findAllComponents(selector)
+expectType<string>(findAll(Counter)[0]!.text())
+
 const PlainChild = {
   name: 'Counter',
   props: { label: { type: String, required: true as const } },

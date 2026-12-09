@@ -12,9 +12,9 @@ defineProps<{
 
 <template>
   <div>
-    <output>outside the child</output>
-    <Counter v-for="id in ids" :key="id" :label="id" />
-    <Bridge v-if="mixed" />
+    <output ref="output">outside the child</output>
+    <Counter v-for="id in ids" :key="id" :label="id" ref="counter" />
+    <Bridge v-if="mixed" ref="bridge" />
     <ConditionalRoot v-if="conditional" :show="!!show" />
   </div>
 </template>

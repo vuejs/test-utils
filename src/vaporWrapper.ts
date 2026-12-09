@@ -22,7 +22,7 @@ import {
   listenToVaporNativeEvents
 } from './emit'
 import { createWrapperError } from './errorWrapper'
-import type { EmittedArgs, EmittedEventName } from './types'
+import type { EmittedArgs, EmittedEventName, RefSelector } from './types'
 import { isComponent } from './utils'
 import {
   getComponentName,
@@ -37,7 +37,7 @@ import {
 } from './utils/getRootNodes'
 import { matchName } from './utils/matchName'
 import type { VueWrapper } from './vueWrapper'
-import { createVdomChildWrapper } from './wrapperFactory'
+import { createVdomChildWrapper, createVueWrapper } from './wrapperFactory'
 
 // Some component types describe the whole instance, not just its exposed bindings.
 export type VaporExposed<C> =
@@ -60,8 +60,10 @@ type AnyMatch<C> = StatefulMatch<C> | DOMWrapper<Node>
 
 // Match VDOM's API: name and options selectors expose stateful wrapper methods
 // in the types, even though a name lookup can return a functional DOMWrapper.
-// Keep both stateful wrapper types because a name cannot identify the renderer.
-type NameMatch = VaporChildWrapper<Record<string, unknown>> | VueWrapper
+// A name or ref cannot identify the renderer or infer exposed bindings.
+type StatefulSelectorMatch =
+  | VaporChildWrapper<Record<string, unknown>>
+  | VueWrapper
 
 // An erased return type can be functional or stateful. With a known return
 // type, vue-tsc's __ctx distinguishes callable SFCs from functional components,
@@ -122,11 +124,13 @@ type DiscoveryWrapper<C> = C extends { __vapor: true }
     ? ConstructorMatch<C, Instance>
     : C extends (...args: any[]) => any
       ? CallableMatch<C, ReturnType<C>>
-      : C extends { name: string }
-        ? { name: never } extends C
-          ? NameMatch
+      : C extends RefSelector
+        ? StatefulSelectorMatch
+        : C extends { name: string }
+          ? { name: never } extends C
+            ? StatefulSelectorMatch
+            : OptionsMatch<C>
           : OptionsMatch<C>
-        : OptionsMatch<C>
 
 // Repeated lookups share the same exposed proxy without keeping removed instances alive.
 const exposedVMs = new WeakMap<ObservedVaporInstance, Record<string, unknown>>()
@@ -196,11 +200,11 @@ function isInHiddenSuspenseBranch(instance: ObservedChild): boolean {
 
 function isDiscoverable(
   child: ObservedChild,
-  scope: ObservedVaporInstance | undefined
+  scope: Pick<ObservedVaporInstance, 'refs'>
 ): boolean {
   // A child lookup only matches strict descendants, even with shared DOM roots.
   if (child === scope) return false
-  let inScope = !scope
+  let inScope = false
   for (
     let current: ObservedChild | null = child;
     current;
@@ -229,7 +233,7 @@ const VaporDOMBase = BaseWrapper<Node> as unknown as abstract new (
 abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   constructor(
     protected readonly mountContainer: Element,
-    private readonly discoveryScope?: ObservedVaporInstance
+    private readonly discoveryScope: Pick<ObservedVaporInstance, 'refs'> | null
   ) {
     super(mountContainer)
   }
@@ -241,11 +245,25 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   private *matchingComponents<T>(
     selector: T
   ): IterableIterator<DiscoveryWrapper<T>> {
-    if (
-      !isComponent(selector) ||
-      (typeof selector === 'object' && 'ref' in selector)
-    ) {
+    if (!isComponent(selector)) {
       throw new Error('Component discovery is not supported for Vapor')
+    }
+
+    const descendantsByUid = this.getDescendants()
+    const scope = this.discoveryScope
+    if (!scope) return
+
+    let ref: object | undefined
+    if (typeof selector === 'object' && 'ref' in selector) {
+      if (typeof selector.ref !== 'string') {
+        throw new Error('A component ref selector must have a string ref')
+      }
+      const value = scope.refs[selector.ref]
+      // As with VueWrapper, a ref in v-for selects only its first entry.
+      const target: unknown = Array.isArray(value) ? value[0] : value
+      if (!target || typeof target !== 'object' || target instanceof Node)
+        return
+      ref = target
     }
 
     // Only a plain name-only object is a selector. Definitions may inherit options.
@@ -265,21 +283,30 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
       }
     }
 
-    const descendantsByUid = this.getDescendants()
     // Map order is mount notification order, not DOM or template order.
     for (const child of descendantsByUid.values()) {
       const type = child.type
-      const matches =
-        name === undefined
-          ? type === selector
-          : isComponent(type) &&
-            matchName(name, getDescendantName(child, type, name))
-      if (!matches) continue
-      if (!isDiscoverable(child, this.discoveryScope)) continue
+      if (ref) {
+        // Vapor refs hold Vue's exposed proxy, not the wrapper's vm proxy.
+        // A VDOM ref can also hold the regular public instance proxy.
+        const matchesExposed = child.exposeProxy === ref
+        const matchesPublic = !isVaporInstance(child) && child.proxy === ref
+        if (!matchesExposed && !matchesPublic) continue
+      } else if (name !== undefined) {
+        if (!isComponent(type)) continue
+        const childName = getDescendantName(child, type, name)
+        if (!matchName(name, childName)) continue
+      } else if (type !== selector) {
+        // A definition selector matches by identity, even when names coincide.
+        continue
+      }
+      if (!isDiscoverable(child, scope)) continue
 
       const wrapper = isVaporInstance(child)
         ? new VaporChildWrapper(this.mountContainer, child, descendantsByUid)
-        : createVdomChildWrapper(child)
+        : ref
+          ? createVueWrapper(null, ref as ComponentPublicInstance)
+          : createVdomChildWrapper(child)
       // Only a definition selector ties the wrapper's bindings to the selector type.
       yield wrapper as DiscoveryWrapper<T>
     }
@@ -296,17 +323,24 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   getComponent(selector: unknown): object {
     const child = this.findComponent(selector)
     if (child.exists()) return child
-    throw new Error(`Unable to get specified component within: ${this.html()}`)
+    const target =
+      selector && typeof selector === 'object' && 'ref' in selector
+        ? `component with ref ${selector.ref}`
+        : 'specified component'
+    throw new Error(`Unable to get ${target} within: ${this.html()}`)
   }
 
   findAllComponents<T>(selector: T): DiscoveryWrapper<T>[] {
+    if (selector && typeof selector === 'object' && 'ref' in selector) {
+      throw new Error('Ref selectors are not supported for findAllComponents')
+    }
     return Array.from(this.matchingComponents(selector))
   }
 
-  // BaseWrapper uses this hook for ref selectors, which Vapor does not support.
+  // BaseWrapper uses this hook for DOM ref selectors, which remain unsupported.
   getCurrentComponent(): never {
     throw new Error(
-      'Ref selectors are not supported for Vapor; use CSS selectors'
+      'DOM ref selectors are not supported for Vapor; use CSS selectors'
     )
   }
 
@@ -414,7 +448,10 @@ export class VaporWrapper<
     container: Element,
     private readonly updateProps: (props: Record<string, unknown>) => void
   ) {
-    super(container)
+    // Discovery only needs root identity and refs, which both Vue 3.x types expose.
+    // Vue leaves _instance unset in builds without DevTools support.
+    const instance = app._instance
+    super(container, isVaporInstance(instance) ? instance : null)
     listenToVaporNativeEvents(app, this.getRootNodes())
     app.onUnmount(() => {
       this.mounted = false
