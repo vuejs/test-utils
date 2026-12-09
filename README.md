@@ -128,6 +128,45 @@ Vapor mount that ignores such defaults logs a one-time warning listing them.
 Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
 mounts. Existing VDOM mounting remains compatible with Vue 3.5.
 
+### Testing slots in a native Vapor component
+
+`mount()` cannot pass `slots` to a native Vapor app root. To test slots without
+interop, mount a compiled Vapor test parent and provide the slots in its
+template. For example, if `Card` has default, `title`, and `details` slots and a
+button that increments the `count` it passes to `details`:
+
+```vue
+<!-- CardHarness.vue -->
+<script setup vapor>
+import Card from './Card.vue'
+</script>
+
+<template>
+  <Card>
+    <p>Default content</p>
+    <template #title>My card</template>
+    <template #details="{ count }">
+      <span data-test="count">{{ count }}</span>
+    </template>
+  </Card>
+</template>
+```
+
+```ts
+import { mount } from '@vue/test-utils'
+import CardHarness from './CardHarness.vue'
+
+const wrapper = mount(CardHarness, { experimentalVapor: true })
+expect(wrapper.get('[data-test="count"]').text()).toBe('0')
+await wrapper.get('button').trigger('click')
+expect(wrapper.get('[data-test="count"]').text()).toBe('1')
+```
+
+The wrapper targets `CardHarness`, and `Card` is its child. The compiled slot
+template updates when `Card` changes the scoped slot prop.
+
+### Configuring the Vapor runtime and interop
+
 Vapor is only included in Vue's ESM builds. In jsdom or happy-dom, Vitest loads
 the Node (CommonJS) builds of Vue and Test Utils, which have no Vapor support.
 Importing a Vapor SFC then fails before Test Utils runs with
