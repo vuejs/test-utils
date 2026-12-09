@@ -7,6 +7,7 @@ import {
   shallowMount
 } from '../../src'
 import Async from './Async.vue'
+import CardHarness from './CardHarness.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import Directed from './Directed.vue'
@@ -50,6 +51,17 @@ describe('Vapor native mount', () => {
       })
 
       expect(wrapper.text()).toBe('Hello, Ada!')
+    })
+
+    test('renders native slots supplied by a compiled Vapor test parent', async () => {
+      const wrapper = mount(CardHarness, { experimentalVapor: true })
+
+      expect(wrapper.get('section p').text()).toBe('Default content')
+      expect(wrapper.get('header').text()).toBe('My card')
+      expect(wrapper.get('[data-test="count"]').text()).toBe('0')
+
+      await wrapper.get('button').trigger('click')
+      expect(wrapper.get('[data-test="count"]').text()).toBe('1')
     })
 
     test('installs caller plugins on the native Vapor app', () => {
