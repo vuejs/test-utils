@@ -7,8 +7,8 @@ defineProps<{ showScope: boolean }>()
 
 <template>
   <div>
-    <Counter label="outside" />
-    <DiscoveryParent v-if="showScope" :ids="['inside']" mixed />
+    <Counter label="outside" ref="counter" />
+    <DiscoveryParent v-if="showScope" :ids="['inside']" mixed ref="scope" />
     <Bridge />
   </div>
 </template>

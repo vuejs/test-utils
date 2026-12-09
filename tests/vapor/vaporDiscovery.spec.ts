@@ -28,6 +28,78 @@ const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
 describe('Vapor component discovery', () => {
   enableAutoUnmount(afterEach)
 
+  test('resolves component refs on the current wrapper only', async () => {
+    const Bridge = defineComponent({
+      setup(_, { expose }) {
+        expose({ ready: true })
+        return () => h('article', 'mixed')
+      }
+    })
+    const root = mount(DiscoveryScopes, {
+      experimentalVapor: true,
+      props: { showScope: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const scope = root.getComponent({ ref: 'scope' })
+    assert(!(scope instanceof VueWrapper))
+    expect(root.getComponent({ ref: 'counter' }).text()).toBe('outside:0')
+    expect(scope.findComponent({ ref: 'counter' }).text()).toBe('inside:0')
+    expect(root.findComponent({ ref: 'bridge' }).exists()).toBe(false)
+    expect(scope.findComponent({ ref: 'output' }).exists()).toBe(false)
+    const bridge = scope.getComponent({ ref: 'bridge' })
+    assert(bridge instanceof VueWrapper)
+    expect(bridge.vm).toHaveProperty('ready', true)
+    expect(bridge.element).toBe(scope.get('article').element)
+
+    await root.setProps({ showScope: false })
+    expect(root.findComponent({ ref: 'scope' }).exists()).toBe(false)
+    expect(scope.findComponent({ ref: 'counter' }).exists()).toBe(false)
+    expect(() => root.getComponent({ ref: 'scope' })).toThrow(
+      'Unable to get component with ref scope'
+    )
+  })
+
+  test('ignores refs held by a deactivated KeepAlive child', async () => {
+    const shown = ref(true)
+    const Bridge = {
+      render: () =>
+        h(KeepAlive, null, {
+          default: () =>
+            shown.value ? h(DiscoveryParent, { ids: ['cached'] }) : null
+        })
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+    const scope = root.findComponent(DiscoveryParent)
+    assert(!(scope instanceof VueWrapper))
+    const selector = { ref: 'counter' }
+    const counter = scope.getComponent(selector)
+
+    shown.value = false
+    await nextTick()
+    expect(scope.exists()).toBe(true)
+    expect(scope.findComponent(selector).exists()).toBe(false)
+
+    shown.value = true
+    await nextTick()
+    expect(scope.getComponent(selector).vm).toBe(counter.vm)
+  })
+
+  test('uses the first entry of a component ref in v-for', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+    expect(root.getComponent({ ref: 'counter' }).text()).toBe('first:0')
+    await root.setProps({ ids: ['second'] })
+    expect(root.getComponent({ ref: 'counter' }).text()).toBe('second:0')
+    await root.setProps({ ids: [] })
+    expect(root.findComponent({ ref: 'counter' }).exists()).toBe(false)
+  })
+
   test('matches a component definition, not a copy with the same name', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
@@ -486,6 +558,7 @@ describe('Vapor component discovery', () => {
     const child = root.getComponent(Bridge)
     expect(child.props('label')).toBe('mixed')
     expect(child.element).toBe(root.get('article').element)
+    expect(root.getComponent({ ref: 'bridge' }).element).toBe(child.element)
   })
 
   test('returns a DOM wrapper for a functional VDOM child', () => {

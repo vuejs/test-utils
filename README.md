@@ -68,6 +68,11 @@ of the tag used to render the instance. Inlined templates can omit import
 bindings, and native Vapor slot outlets don't expose the slot provider for alias
 lookup.
 
+`findComponent({ ref: 'counter' })` and `getComponent({ ref: 'counter' })`
+look up a component template ref owned by the current wrapper. As with
+`VueWrapper`, a ref inside `v-for` selects its first entry. A ref to a DOM node
+does not match a component. `findAllComponents` does not accept ref selectors.
+
 A child wrapper searches only its own subtree, not itself or its siblings.
 Install `vaporInteropPlugin` in `global.plugins` to render and discover VDOM
 descendants. `findComponent(Child)`
@@ -97,7 +102,7 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Component lookup by ref or bare string (including CSS), ref selectors for DOM
+Component lookup by bare string (including CSS), ref selectors for DOM
 queries, shallow/stubs, mounting-option slots/data/mixins/mocks and SSR are also
 unsupported.
 `global.directives` must use the Vapor function signature

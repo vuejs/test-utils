@@ -617,18 +617,23 @@ describe('Vapor native mount', () => {
     })
 
     test.each(['findComponent', 'getComponent', 'findAllComponents'] as const)(
-      '%s rejects CSS and ref selectors on a native Vapor wrapper',
+      '%s rejects CSS component selectors on a native Vapor wrapper',
       method => {
         const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 
-        // These are unsupported selector forms, not valid queries with no match.
-        for (const selector of ['button', { ref: 'child' }]) {
-          expect(() => wrapper[method](selector)).toThrow(
-            'Component discovery is not supported for Vapor'
-          )
-        }
+        expect(() => wrapper[method]('button')).toThrow(
+          'Component discovery is not supported for Vapor'
+        )
       }
     )
+
+    test('rejects ref selectors for findAllComponents', () => {
+      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
+
+      expect(() => wrapper.findAllComponents({ ref: 'child' })).toThrow(
+        'Ref selectors are not supported for findAllComponents'
+      )
+    })
 
     test('rejects DOM ref selectors on a native Vapor wrapper', () => {
       const wrapper = mount(Counter, {
@@ -638,7 +643,7 @@ describe('Vapor native mount', () => {
 
       // The button has this template ref; the selector is unsupported, not missing.
       expect(() => wrapper.find({ ref: 'button' })).toThrow(
-        'Ref selectors are not supported for Vapor; use CSS selectors'
+        'DOM ref selectors are not supported for Vapor; use CSS selectors'
       )
     })
 
