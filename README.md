@@ -45,9 +45,28 @@ components and as `Record<string, unknown>` otherwise. It is not a
 queries read the mount container.
 
 Pass initial props to `mount()` and update them with `await wrapper.setProps(...)`.
-`VaporWrapper` has the same public method names as `VueWrapper`, but `props()`,
-`emit()`, `setData()` and wrapper-level `setValue()` throw on Vapor mounts.
+On Vapor mounts, `props()`, `emit()` and wrapper-level `setValue()` throw.
 Assert prop updates in the rendered DOM and use a DOM wrapper to set form values.
+
+Native Vapor mounts do not accept `mount({ data })`. On Vapor wrappers,
+`setData()` is marked deprecated and always throws.
+For initial state, read a prop or injected value during setup. For example, in
+`<script setup vapor>`:
+
+```ts
+import { inject, ref } from 'vue'
+
+const props = defineProps({ initial: Number })
+const count = ref(props.initial ?? inject('seed', 2))
+```
+
+Pass `props: { initial: 7 }` to `mount()`, or omit the prop and pass
+`global: { provide: { seed: 7 } }`. Calling `setProps({ initial: 8 })` later
+updates the prop without reinitializing `count`.
+
+For later changes, prefer a DOM interaction or an existing public method on
+`wrapper.vm`. Write to an exposed ref only if it is writable and already part
+of the component's public API, and await `nextTick()` before asserting the DOM.
 
 `emitted()` records component emits per Vapor instance, including emits during
 setup and before child lookup. Only the mounted Vapor root also records native
@@ -117,7 +136,7 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Shallow mounting and stubs, mounting-option slots/data/mixins/mocks and SSR
+Shallow mounting and stubs, mounting-option slots/mixins/mocks and SSR
 are also unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set

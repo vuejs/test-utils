@@ -36,6 +36,14 @@ const vaporOptionsWithSlots = {
 // @ts-expect-error Vapor rejects slots even when options come from a variable.
 mount(Component, vaporOptionsWithSlots)
 
+const vaporOptionsWithData = {
+  experimentalVapor: true as const,
+  props: { label: 'test' },
+  data: () => ({ count: 1 })
+}
+// @ts-expect-error Vapor rejects data even when options come from a variable.
+mount(Component, vaporOptionsWithData)
+
 const wrapper = mount(Component, {
   experimentalVapor: true,
   props: { label: 'test' }
@@ -98,6 +106,7 @@ expectType<number>(sfcChild.vm.count)
 sfcChild.props()
 expectType<string>(sfcChild.props('label'))
 expectType<Promise<void>>(sfcChild.setProps({ label: 'shared' }))
+expectType<Promise<void>>(sfcChild.setData({ count: 1 }))
 expectType<Promise<void>>(sfcChild.setValue(1, 'count'))
 expectType<[number][] | undefined>(sfcChild.emitted('change'))
 expectType<Promise<void>>(sfcChild.emit('change', 1))
