@@ -10,6 +10,7 @@ import type {
   ComponentSlots
 } from 'vue-component-type-helpers'
 import { createInstance } from './createInstance'
+import { attachVaporEmitListener } from './emit'
 import type { GlobalMountOptions, MountingOptions } from './types'
 import { trackInstance } from './utils/autoUnmount'
 import type { VueWrapper } from './vueWrapper'
@@ -169,10 +170,15 @@ export function mount(
     return originalErrorHandler?.(err, instance, info)
   }
 
+  const releaseVaporHook = componentRef
+    ? undefined
+    : attachVaporEmitListener(app)
   let vm: ReturnType<typeof app.mount>
   try {
     vm = app.mount(el)
   } catch (error) {
+    // A failed mount may never reach app.unmount(), which normally releases it.
+    releaseVaporHook?.()
     el.remove()
     throw error
   } finally {
