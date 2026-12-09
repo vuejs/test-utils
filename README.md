@@ -73,6 +73,21 @@ look up a component template ref owned by the current wrapper. As with
 `VueWrapper`, a ref inside `v-for` selects its first entry. A ref to a DOM node
 does not match a component. `findAllComponents` does not accept ref selectors.
 
+Use `find({ ref: 'button' })` or `get({ ref: 'button' })` for a DOM template ref
+owned by the current wrapper. These methods ignore refs to component instances
+and use the first entry of a `v-for` ref. DOM ref queries require the same
+DevTools-enabled Vue build as component discovery; CSS DOM queries do not.
+
+All three component discovery methods also accept a CSS string such as
+`'.counter'`. CSS matches component root elements, not elements nested inside
+them. A multi-root Vapor child can match any of its element roots. When
+descendants share a matching root, the outermost descendant wins for that
+element. Each matched component is returned once, in mount notification order.
+When an ancestor and a nested component match on different elements, the nested
+component can be returned first because it may finish mounting before its
+ancestor. Unlike regular `VueWrapper` CSS discovery, a native Vapor wrapper
+never matches the component it wraps, even on a mounted root.
+
 A child wrapper searches only its own subtree, not itself or its siblings.
 Install `vaporInteropPlugin` in `global.plugins` to render and discover VDOM
 descendants. `findComponent(Child)`
@@ -102,9 +117,8 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Component lookup by bare string (including CSS), ref selectors for DOM
-queries, shallow/stubs, mounting-option slots/data/mixins/mocks and SSR are also
-unsupported.
+Shallow mounting and stubs, mounting-option slots/data/mixins/mocks and SSR
+are also unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
 in `config.global` for VDOM tests (mocks, mixins, stubs and

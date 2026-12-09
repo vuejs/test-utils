@@ -616,17 +616,6 @@ describe('Vapor native mount', () => {
       )
     })
 
-    test.each(['findComponent', 'getComponent', 'findAllComponents'] as const)(
-      '%s rejects CSS component selectors on a native Vapor wrapper',
-      method => {
-        const wrapper = mount(ExposedCounter, { experimentalVapor: true })
-
-        expect(() => wrapper[method]('button')).toThrow(
-          'Component discovery is not supported for Vapor'
-        )
-      }
-    )
-
     test('rejects ref selectors for findAllComponents', () => {
       const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 
@@ -635,15 +624,19 @@ describe('Vapor native mount', () => {
       )
     })
 
-    test('rejects DOM ref selectors on a native Vapor wrapper', () => {
+    test('finds DOM refs on a native Vapor root', () => {
       const wrapper = mount(Counter, {
         experimentalVapor: true,
         props: { label: 'Count' }
       })
 
-      // The button has this template ref; the selector is unsupported, not missing.
-      expect(() => wrapper.find({ ref: 'button' })).toThrow(
-        'DOM ref selectors are not supported for Vapor; use CSS selectors'
+      expect(wrapper.find({ ref: 'button' }).element).toBe(
+        wrapper.get('button').element
+      )
+      expect(wrapper.get({ ref: 'button' }).text()).toBe('Count:0')
+      expect(wrapper.find({ ref: 'missing' }).exists()).toBe(false)
+      expect(() => wrapper.get({ ref: 'missing' })).toThrow(
+        'Unable to get ref missing within:'
       )
     })
 
