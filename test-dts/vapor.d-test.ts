@@ -28,8 +28,13 @@ const vdomOptions: ComponentMountingOptions<typeof Component> = {
 const vdom = mount(Component, vdomOptions)
 expectType<string>(vdom.props('label'))
 
-// @ts-expect-error Vapor does not support slots passed to mount().
-mount(Component, { experimentalVapor: true, slots: { default: 'slot' } })
+const vaporOptionsWithSlots = {
+  experimentalVapor: true as const,
+  props: { label: 'test' },
+  slots: { default: 'slot' }
+}
+// @ts-expect-error Vapor rejects slots even when options come from a variable.
+mount(Component, vaporOptionsWithSlots)
 
 const wrapper = mount(Component, {
   experimentalVapor: true,
