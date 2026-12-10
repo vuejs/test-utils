@@ -22,6 +22,7 @@ import { matchName } from '../utils/matchName'
 import { isComponent, isFunctionalComponent } from '../utils'
 import { unwrapLegacyVueExtendComponent } from '../utils/vueCompatSupport'
 import {
+  createCachedComponentNameInSetupResolver,
   getComponentName,
   getComponentRegisteredName
 } from '../utils/componentName'
@@ -217,6 +218,8 @@ export function createStubComponentsTransformer({
   shallow = false,
   renderStubDefaultSlot = false
 }: CreateStubComponentsTransformerConfig): VTUVNodeTypeTransformer {
+  const resolveComponentNameInSetup = createCachedComponentNameInSetupResolver()
+
   // `app.component()` registrations (e.g. from a plugin) can use a key that
   // differs from the component name, like naive-ui's `NButton` (name `Button`)
   const globalStubKeys = new WeakMap<object, Map<unknown, string>>()
@@ -253,8 +256,16 @@ export function createStubComponentsTransformer({
       return type
     }
 
-    const registeredName = getComponentRegisteredName(instance, type)
-    const componentName = getComponentName(instance, type)
+    const registeredName = getComponentRegisteredName(
+      instance,
+      type,
+      resolveComponentNameInSetup
+    )
+    const componentName = getComponentName(
+      instance,
+      type,
+      resolveComponentNameInSetup
+    )
 
     let stub = null
     let name = null

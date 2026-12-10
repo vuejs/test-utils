@@ -14,9 +14,42 @@ export const getComponentNameInSetup = (
       Object.getOwnPropertyDescriptor(instance.setupState, key)?.value === type
   )
 
+type ComponentNameInSetupResolver = typeof getComponentNameInSetup
+
+// Stub resolution is fixed once a vnode type has been transformed, so the
+// reverse lookup can be indexed once per rendering instance in that context.
+// `findComponent` keeps using the uncached resolver above because setup state
+// can be mutated after mount.
+export const createCachedComponentNameInSetupResolver =
+  (): ComponentNameInSetupResolver => {
+    const cache = new WeakMap<object, Map<unknown, string>>()
+
+    return (instance, type) => {
+      if (!instance?.setupState) return undefined
+
+      let names = cache.get(instance)
+      if (!names) {
+        names = new Map()
+        for (const key of Object.keys(instance.setupState)) {
+          const value = Object.getOwnPropertyDescriptor(
+            instance.setupState,
+            key
+          )?.value
+          if (!names.has(value)) {
+            names.set(value, key)
+          }
+        }
+        cache.set(instance, names)
+      }
+
+      return names.get(type)
+    }
+  }
+
 export const getComponentRegisteredName = (
   instance: ComponentInternalInstance | null,
-  type: VNodeTypes
+  type: VNodeTypes,
+  resolveComponentNameInSetup: ComponentNameInSetupResolver = getComponentNameInSetup
 ): string | null => {
   if (!instance || !instance.parent) return null
 
@@ -29,19 +62,23 @@ export const getComponentRegisteredName = (
   }
 
   // try to retrieve name imported in script setup
-  return getComponentNameInSetup(instance.parent, type) || null
+  return resolveComponentNameInSetup(instance.parent, type) || null
 }
 
 export const getComponentName = (
   instance: any | null,
-  type: VNodeTypes
+  type: VNodeTypes,
+  resolveComponentNameInSetup: ComponentNameInSetupResolver = getComponentNameInSetup
 ): string => {
   if (isObjectComponent(type)) {
     return (
       // If the component we stub is a script setup component and is automatically
       // imported by unplugin-vue-components we can only get its name through
       // the `__name` property.
-      getComponentNameInSetup(instance, type) || type.name || type.__name || ''
+      resolveComponentNameInSetup(instance, type) ||
+      type.name ||
+      type.__name ||
+      ''
     )
   }
 
