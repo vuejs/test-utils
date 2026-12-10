@@ -97,9 +97,8 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
   private async setChecked(checked = true) {
     // typecast so we get type safety
     const element = this.element as unknown as HTMLInputElement
-    const type = this.attributes().type
 
-    if (type === 'radio' && !checked) {
+    if (element.type === 'radio' && !checked) {
       throw Error(
         `wrapper.setChecked() cannot be called with parameter false on a '<input type="radio" /> element.`
       )
@@ -121,14 +120,14 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
   setValue(value?: any): Promise<void> {
     const element = this.element as unknown as HTMLInputElement
     const tagName = element.tagName
-    const type = this.attributes().type
 
     if (tagName === 'OPTION') {
       this.setSelected()
       return Promise.resolve()
-    } else if (tagName === 'INPUT' && type === 'checkbox') {
-      return this.setChecked(value)
-    } else if (tagName === 'INPUT' && type === 'radio') {
+    } else if (
+      tagName === 'INPUT' &&
+      (element.type === 'checkbox' || element.type === 'radio')
+    ) {
       return this.setChecked(value)
     } else if (tagName === 'SELECT') {
       const selectElement = element as unknown as HTMLSelectElement
