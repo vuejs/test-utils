@@ -63,6 +63,8 @@ type VaporMountingOptions<P> = Pick<
     'plugins' | 'config' | 'provide' | 'components'
   > & {
     directives?: Record<string, VaporDirective>
+    mixins?: never
+    mocks?: never
   }
 }
 
