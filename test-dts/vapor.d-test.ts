@@ -44,6 +44,23 @@ const vaporOptionsWithData = {
 // @ts-expect-error Vapor rejects data even when options come from a variable.
 mount(Component, vaporOptionsWithData)
 
+const globalWithMocks = {
+  provide: { label: 'test' },
+  mocks: { $t: () => 'test' }
+}
+const globalWithMixins = {
+  provide: { label: 'test' },
+  mixins: [{ methods: { greet: () => 'test' } }]
+}
+const props = { label: 'test' }
+
+mount(Component, { props, global: globalWithMocks })
+mount(Component, { props, global: globalWithMixins })
+// @ts-expect-error Vapor rejects mocks even when global comes from a variable.
+mount(Component, { experimentalVapor: true, props, global: globalWithMocks })
+// @ts-expect-error Vapor rejects mixins even when global comes from a variable.
+mount(Component, { experimentalVapor: true, props, global: globalWithMixins })
+
 const wrapper = mount(Component, {
   experimentalVapor: true,
   props: { label: 'test' }
