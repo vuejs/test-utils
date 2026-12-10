@@ -147,6 +147,52 @@ Vapor mount that ignores such defaults logs a one-time warning listing them.
 Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
 mounts. Existing VDOM mounting remains compatible with Vue 3.5.
 
+Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
+or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:
+
+```ts
+import { mount } from '@vue/test-utils'
+
+const wrapper = mount(
+  { template: '<p>{{ $t("hello") }}</p>' },
+  { global: { mocks: { $t: (key: string) => `test:${key}` } } }
+)
+expect(wrapper.text()).toBe('test:hello')
+```
+
+For a native Vapor component, replace a dependency its setup reads. For example,
+inject a translation function in `Greeting.vue`:
+
+```vue
+<script setup vapor lang="ts">
+import { inject } from 'vue'
+
+const t = inject<(key: string) => string>('translate')!
+</script>
+
+<template>
+  <p>{{ t('hello') }}</p>
+</template>
+```
+
+```ts
+import { mount } from '@vue/test-utils'
+import Greeting from './Greeting.vue'
+
+const wrapper = mount(Greeting, {
+  experimentalVapor: true,
+  global: { provide: { translate: (key: string) => `test:${key}` } }
+})
+expect(wrapper.text()).toBe('test:hello')
+```
+
+If setup imports a composable directly, mock its module (for example, with
+Vitest's `vi.mock`). Native Vapor components run setup without merging or
+applying Options API options, so `global.mixins` cannot add `data`, methods,
+or Options API hooks. Put shared behavior in a composable and test it with
+controlled inputs, such as a ref passed as an argument or a service supplied
+through `global.provide` if the composable injects it.
+
 ### Testing slots in a native Vapor component
 
 `mount()` cannot pass `slots` to a native Vapor app root. To test slots without
