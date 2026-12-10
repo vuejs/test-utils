@@ -396,6 +396,10 @@ export default abstract class BaseWrapper<
   }
 
   protected isDisabled = () => {
+    if (isElement(this.element) && this.element.matches(':disabled')) {
+      return true
+    }
+
     const validTagsToBeDisabled = [
       'BUTTON',
       'COMMAND',
