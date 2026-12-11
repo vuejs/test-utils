@@ -27,6 +27,7 @@ import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import DiscoveryScopes from './DiscoveryScopes.vue'
 import DiscoveryVdomSlot from './DiscoveryVdomSlot.vue'
+import PropsParent from './PropsParent.vue'
 import RecursiveRoot from './RecursiveRoot.vue'
 
 const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
@@ -531,6 +532,46 @@ describe('Vapor component discovery', () => {
     expect(child.text()).toBe('first:0')
   })
 
+  test('reads live child props that differ from the root props', async () => {
+    const root = mount(PropsParent, { experimentalVapor: true })
+    const child = root.getComponent(Counter)
+    const childProps = child.props()
+
+    expect(root.props()).toEqual({ label: 'default' })
+    expect(childProps.label).toBe('child: default')
+    expect(child.attributes('data-test')).toBe('child')
+    expect(childProps).not.toHaveProperty('data-test')
+
+    await root.setProps({ label: 'updated' })
+
+    expect(root.props('label')).toBe('updated')
+    expect(child.props('label')).toBe('child: updated')
+    expect(childProps.label).toBe('child: updated')
+  })
+
+  test('does not expose fallthrough attrs as props on a functional Vapor child', () => {
+    const Child = Object.assign(
+      (_props: { class?: string }) => document.createElement('p'),
+      { __vapor: true as const }
+    )
+    const createComponent = Reflect.get(Vue, 'createComponent') as (
+      component: typeof Child,
+      props: Record<string, () => string>
+    ) => unknown
+    const root = mount(
+      {
+        __vapor: true,
+        setup: () => createComponent(Child, { class: () => 'fallthrough' })
+      },
+      { experimentalVapor: true }
+    )
+    const child = root.getComponent(Child)
+
+    expect(child.classes()).toContain('fallthrough')
+    expect(child.props()).toEqual({})
+    expect(child.props('class')).toBeUndefined()
+  })
+
   test('rejects unsupported child APIs explicitly rather than omitting methods', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
@@ -538,9 +579,6 @@ describe('Vapor component discovery', () => {
     })
     const child = root.getComponent(Counter)
 
-    expect(() => child.props('label')).toThrow(
-      'props is not supported for Vapor'
-    )
     expect(() => child.emit('change', 1)).toThrow(
       'emit is not supported for Vapor'
     )

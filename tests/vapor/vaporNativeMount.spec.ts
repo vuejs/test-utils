@@ -139,6 +139,19 @@ describe('Vapor native mount', () => {
 
       // The id belongs on the rendered paragraph, not its mount container.
       expect(wrapper.get('p').attributes('id')).toBe('greeting')
+      expect(wrapper.props()).toEqual({ name: 'Ada' })
+      expect(wrapper.props('name')).toBe('Ada')
+    })
+
+    test('reads a cast Boolean prop and its updated value', async () => {
+      const wrapper = mount(ConditionalRoot, {
+        experimentalVapor: true,
+        attrs: { show: '' }
+      })
+
+      expect(wrapper.props('show')).toBe(true)
+      await wrapper.setProps({ show: false })
+      expect(wrapper.props()).toEqual({ show: false })
     })
 
     test('passes the emitted change payload to the mount listener', async () => {
@@ -614,15 +627,12 @@ describe('Vapor native mount', () => {
   })
 
   describe('unsupported wrapper methods', () => {
-    test('rejects VDOM-only prop reads and programmatic emits', () => {
+    test('rejects programmatic emits', () => {
       const wrapper = mount(Greeting, {
         experimentalVapor: true,
         props: { name: 'Ada' }
       })
 
-      expect(() => wrapper.props('name')).toThrow(
-        'props is not supported for Vapor'
-      )
       expect(() => wrapper.emit('change')).toThrow(
         'emit is not supported for Vapor'
       )

@@ -37,8 +37,10 @@ import {
 } from './utils/getRootNodes'
 import { isElement } from './utils/isElement'
 import { matchName } from './utils/matchName'
-import type { VueWrapper } from './vueWrapper'
+import type { ResolvedProps, VueWrapper } from './vueWrapper'
 import { createVdomChildWrapper, createVueWrapper } from './wrapperFactory'
+
+type VaporProps<Props> = ResolvedProps<ComponentPublicInstance<Props>>
 
 // Some component types describe the whole instance, not just its exposed bindings.
 export type VaporExposed<C> =
@@ -46,14 +48,19 @@ export type VaporExposed<C> =
     ? Record<string, unknown>
     : ComponentExposed<C>
 
-type VaporMatch<C> = VaporWrapper<VaporExposed<C>, ComponentProps<C>>
+type VaporMatch<C> = VaporWrapper<
+  VaporExposed<C>,
+  ComponentProps<C>,
+  VaporResolvedProps<C>
+>
 
 // When the selector doesn't identify a renderer, both wrappers still expose
 // the inferred bindings. Only the VDOM branch has a public instance behind vm.
 type StatefulMatch<C> =
   | VueWrapper<
       VaporExposed<C>,
-      ComponentPublicInstance<ComponentProps<C>> & VaporExposed<C>
+      ComponentPublicInstance<OptionsProps<C, ComponentProps<C>>> &
+        VaporExposed<C>
     >
   | VaporMatch<C>
 
@@ -86,6 +93,26 @@ type OptionsProps<C, Inferred> = C extends { props: infer Props }
     ? Partial<Record<Key, unknown>>
     : ExtractPropTypes<Props>
   : Inferred
+
+// Keep read types separate from the props accepted by setProps(). vue-tsc's
+// callable SFC type carries public props, but omits their runtime defaults.
+export type VaporResolvedProps<C> = C extends (new (
+  ...args: any[]
+) => infer Instance extends ComponentPublicInstance)
+  ? ResolvedProps<Instance>
+  : OptionsProps<
+      C,
+      C extends (...args: any[]) => infer Result
+        ? unknown extends Result
+          ? ComponentProps<C>
+          : '__ctx' extends keyof Result
+            ? ComponentProps<C>
+            : // A functional signature alone can describe attrs, not declared props.
+              'props' extends keyof C
+              ? Partial<ComponentProps<C>>
+              : Partial<Record<keyof ComponentProps<C>, undefined>>
+        : ComponentProps<C>
+    >
 
 type VdomOptionsMatch<C> =
   C extends ComponentOptions<
@@ -244,11 +271,15 @@ type UpdateProps = (props: Record<string, unknown>) => void
 /** Experimental DOM mounting and discovery. `vm` contains only unwrapped expose() bindings. */
 export class VaporWrapper<
   Exposed = Record<string, unknown>,
-  Props = Record<string, unknown>
+  Props = Record<string, unknown>,
+  Resolved = Props
 > extends VaporDOMBase {
   readonly vm: Exposed
   protected readonly mountContainer: Element
-  private readonly discoveryScope: Pick<ObservedVaporInstance, 'refs'> | null
+  private readonly discoveryScope: Pick<
+    ObservedVaporInstance,
+    'refs' | 'props' | 'attrs'
+  > | null
   // Only the mount wrapper owns the app. A discovered child borrows its live index.
   private readonly state:
     | { isRoot: true; app: App; updateProps: UpdateProps; mounted: boolean }
@@ -483,12 +514,20 @@ export class VaporWrapper<
     throw new Error('Use a DOM wrapper to setValue on a Vapor component')
   }
 
-  // Reuse the overloads so props(key) retains inference on wrapper unions.
-  props: VueWrapper<unknown, ComponentPublicInstance<Props>>['props'] = () => {
-    throw new Error(
-      'props is not supported for Vapor; assert against the rendered DOM instead'
-    )
-  }
+  // Reuse the signature so either renderer can be read without narrowing.
+  props: VueWrapper<unknown, ComponentPublicInstance<Resolved>>['props'] = ((
+    selector?: keyof VaporProps<Resolved>
+  ) => {
+    if (!this.discoveryScope) {
+      throw new Error(
+        'Vapor props() requires a Vue development build or a production build with DevTools enabled'
+      )
+    }
+    // Vue aliases props to attrs for functional components without declared props.
+    const { props: resolved, attrs } = this.discoveryScope
+    const props = (resolved === attrs ? {} : resolved) as VaporProps<Resolved>
+    return selector === undefined ? props : props[selector]
+  }) as VueWrapper<unknown, ComponentPublicInstance<Resolved>>['props']
 
   emit<N extends EmittedEventName<Props> | (string & {})>(
     _eventName: N,

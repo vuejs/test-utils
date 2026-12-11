@@ -44,9 +44,16 @@ components and as `Record<string, unknown>` otherwise. It is not a
 `ComponentPublicInstance` and does not expose implicit setup state. Native wrapper
 queries read the mount container.
 
-Pass initial props to `mount()` and update them with `await wrapper.setProps(...)`.
-On Vapor mounts, `props()`, `emit()` and wrapper-level `setValue()` throw.
-Assert prop updates in the rendered DOM and use a DOM wrapper to set form values.
+Pass initial props to `mount()` and update the mounted root with
+`await wrapper.setProps(...)`. On the root and discovered Vapor children,
+`props()` and `props('key')` read the wrapped component's current resolved props,
+including defaults and Boolean casting, without fallthrough attrs. These reads
+require a Vue development build or a production build with DevTools enabled.
+Without DevTools support, Vue does not expose the root instance and prop reads
+throw.
+
+On Vapor wrappers, `emit()` and wrapper-level `setValue()` throw. Use a DOM
+wrapper to set form values.
 
 Native Vapor mounts do not accept `mount({ data })`. On Vapor wrappers,
 `setData()` is marked deprecated and always throws.
