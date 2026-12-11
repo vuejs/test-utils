@@ -22,7 +22,7 @@ import {
   withCtx
 } from 'vue'
 
-import type { MountingOptions, Slot } from './types'
+import type { GlobalMountOptions, MountingOptions, Slot } from './types'
 import {
   getComponentsFromStubs,
   getDirectivesFromStubs,
@@ -58,6 +58,15 @@ const MOUNT_OPTIONS: ReadonlyArray<keyof MountingOptions<any>> = [
   'shallow'
 ] as const
 
+// `global` options that are only set as component options at the top level
+const GLOBAL_ONLY_OPTIONS: ReadonlyArray<keyof GlobalMountOptions> = [
+  'stubs',
+  'mocks',
+  'plugins',
+  'config',
+  'renderStubDefaultSlot'
+] as const
+
 function getInstanceOptions(
   options: MountingOptions<any> & Record<string, any>
 ): Record<string, any> {
@@ -66,6 +75,14 @@ function getInstanceOptions(
       "Passing a `methods` option to mount was deprecated on Vue Test Utils v1, and it won't have any effect on v2. For additional info: https://vue-test-utils.vuejs.org/upgrading-to-v1/#setmethods-and-mountingoptions-methods"
     )
     delete options.methods
+  }
+
+  for (const key of GLOBAL_ONLY_OPTIONS) {
+    if (options[key]) {
+      console.warn(
+        `Passing a \`${key}\` option to mount only sets a component option, use \`global.${key}\` instead.`
+      )
+    }
   }
 
   const resultOptions = { ...options }
