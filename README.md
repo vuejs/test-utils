@@ -115,10 +115,11 @@ the same match or throws.
 `findAllComponents(Child)` returns one wrapper per live match, even if instances
 share a DOM root, or `[]` if there are no matches. Matches follow mount
 notification order, not DOM order after a keyed move. Deactivated KeepAlive
-subtrees are excluded until reactivation. Vapor child wrappers provide
-DOM queries scoped to their rendered roots, an exposed-only `vm`, and their own
-component event history via `emitted()`. Their `setProps()` and `unmount()` methods
-throw explicit errors. VDOM matches return
+subtrees are excluded until reactivation. Both `mount()` and Vapor component
+matches return a `VaporWrapper`. Each wrapper scopes DOM queries to its component,
+provides an exposed-only `vm`, and reports its own events via `emitted()`.
+Only the mount root supports `setProps()` and `unmount()`; both methods throw
+when called on a child wrapper. VDOM matches return
 the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
 mount-root controls. Discovery requires the same DevTools-enabled build as
 `emitted()`.

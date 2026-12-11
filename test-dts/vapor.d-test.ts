@@ -1,4 +1,5 @@
 import { expectType } from './index'
+import { VaporWrapper as PublishedVaporWrapper } from '../dist/src'
 import {
   type ComponentMountingOptions,
   type DOMWrapper,
@@ -14,7 +15,6 @@ import {
   type VNode,
   h
 } from 'vue'
-import type { VaporChildWrapper } from '../src/vaporWrapper'
 import Counter from '../tests/vapor/Counter.vue'
 import DiscoveryParent from '../tests/vapor/DiscoveryParent.vue'
 import EventRoot from '../tests/vapor/EventRoot.vue'
@@ -66,6 +66,11 @@ const wrapper = mount(Component, {
   props: { label: 'test' }
 })
 expectType<VaporWrapper>(wrapper)
+
+declare const childConstructorArgs: [Element, never, never]
+// @ts-expect-error The package only exposes the root constructor.
+new PublishedVaporWrapper(...childConstructorArgs)
+
 // Discovery intentionally has renderer-specific results rather than promising
 // VueWrapper for every component. All other public method shapes still match.
 const publicWrapper: Omit<
@@ -150,7 +155,7 @@ if (discoveredParent instanceof VueWrapper) {
 }
 
 declare const NativeCounter: typeof Counter & { __vapor: true }
-expectType<VaporChildWrapper<{ count: number }, { label: string }>>(
+expectType<VaporWrapper<{ count: number }, { label: string }>>(
   wrapper.findComponent(NativeCounter)
 )
 expectType<string>(wrapper.getComponent(NativeCounter).props('label'))
@@ -160,6 +165,8 @@ const publicChild: Omit<
 > = wrapper.findComponent(NativeCounter)
 expectType<string>(publicChild.props('label'))
 const vaporChild = wrapper.getComponent(NativeCounter)
+expectType<typeof vaporChild.setProps>(async () => {})
+expectType<typeof vaporChild.unmount>(() => {})
 expectType<number>(vaporChild.getComponent(NativeCounter).vm.count)
 expectType<string>(vaporChild.findComponent(Component).props('label'))
 expectType<VueWrapper<InstanceType<typeof Component>>[]>(
@@ -173,7 +180,7 @@ expectType<string>(wrapper.getComponent(Component).props('label'))
 expectType<DOMWrapper<Node>>(wrapper.find({ ref: 'button' }))
 expectType<Node>(vaporChild.get({ ref: 'button' }).element)
 type CssMatch =
-  | VaporChildWrapper<Record<string, unknown>>
+  | VaporWrapper<Record<string, unknown>>
   | VueWrapper
   | DOMWrapper<Element>
 expectType<CssMatch>(wrapper.findComponent('.counter'))
@@ -205,7 +212,7 @@ for (const child of vaporChild.findAllComponents(selector)) {
 
 const refSelector = { ref: 'counter' }
 const byRef = wrapper.findComponent(refSelector)
-expectType<VaporChildWrapper<Record<string, unknown>> | VueWrapper>(byRef)
+expectType<VaporWrapper<Record<string, unknown>> | VueWrapper>(byRef)
 const childByRef = vaporChild.getComponent(refSelector)
 if (!(childByRef instanceof VueWrapper)) {
   expectType<unknown>(childByRef.vm.count)
