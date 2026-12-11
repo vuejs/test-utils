@@ -46,7 +46,7 @@ export type VaporExposed<C> =
     ? Record<string, unknown>
     : ComponentExposed<C>
 
-type VaporMatch<C> = VaporChildWrapper<VaporExposed<C>, ComponentProps<C>>
+type VaporMatch<C> = VaporWrapper<VaporExposed<C>, ComponentProps<C>>
 
 // When the selector doesn't identify a renderer, both wrappers still expose
 // the inferred bindings. Only the VDOM branch has a public instance behind vm.
@@ -62,9 +62,7 @@ type AnyMatch<C> = StatefulMatch<C> | DOMWrapper<Node>
 // Match VDOM's API: name and options selectors expose stateful wrapper methods
 // in the types, even though a name lookup can return a functional DOMWrapper.
 // A name or ref cannot identify the renderer or infer exposed bindings.
-type StatefulSelectorMatch =
-  | VaporChildWrapper<Record<string, unknown>>
-  | VueWrapper
+type StatefulSelectorMatch = VaporWrapper<Record<string, unknown>> | VueWrapper
 
 type CssMatch = StatefulSelectorMatch | DOMWrapper<Element>
 
@@ -241,18 +239,112 @@ const VaporDOMBase = BaseWrapper<Node> as unknown as abstract new (
   'findComponent' | 'getComponent' | 'findAllComponents' | 'setValue' | 'exists'
 >
 
-// Root and child wrappers share DOM behavior and discovery, but have different lifetimes.
-abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
+type UpdateProps = (props: Record<string, unknown>) => void
+
+/** Experimental DOM mounting and discovery. `vm` contains only unwrapped expose() bindings. */
+export class VaporWrapper<
+  Exposed = Record<string, unknown>,
+  Props = Record<string, unknown>
+> extends VaporDOMBase {
+  readonly vm: Exposed
+  protected readonly mountContainer: Element
+  private readonly discoveryScope: Pick<ObservedVaporInstance, 'refs'> | null
+  // Only the mount wrapper owns the app. A discovered child borrows its live index.
+  private readonly state:
+    | { isRoot: true; app: App; updateProps: UpdateProps; mounted: boolean }
+    | {
+        isRoot: false
+        child: ObservedVaporInstance
+        descendants: ReadonlyMap<number, ObservedChild>
+      }
+
+  /** @internal Discovery uses this overload; the declaration build strips it. */
   constructor(
-    protected readonly mountContainer: Element,
-    private readonly discoveryScope: Pick<ObservedVaporInstance, 'refs'> | null
+    container: Element,
+    child: ObservedVaporInstance,
+    descendants: ReadonlyMap<number, ObservedChild>
+  )
+  constructor(
+    app: App,
+    vm: Exposed,
+    container: Element,
+    updateProps: UpdateProps
+  )
+  constructor(
+    ...args:
+      | [App, Exposed, Element, UpdateProps]
+      | [Element, ObservedVaporInstance, ReadonlyMap<number, ObservedChild>]
   ) {
-    super(mountContainer)
+    // mount() passes four arguments; discovery passes three. Root ownership
+    // must not depend on whether Vue exposes the root instance through DevTools.
+    const container = args.length === 4 ? args[2] : args[0]
+    super(container)
+    this.mountContainer = container
+
+    if (args.length === 4) {
+      const [app, vm, , updateProps] = args
+      const state = { isRoot: true as const, app, updateProps, mounted: true }
+      this.state = state
+      this.vm = vm
+      // Vue can omit _instance without DevTools; CSS DOM queries still work.
+      const instance = app._instance
+      this.discoveryScope = isVaporInstance(instance) ? instance : null
+      // Only the mount root records native events, on the eligible DOM root at mount time.
+      listenToVaporNativeEvents(app, this.getRootNodes())
+      app.onUnmount(() => {
+        state.mounted = false
+      })
+    } else {
+      const [, child, descendants] = args
+      this.state = { isRoot: false, child, descendants }
+      this.discoveryScope = child
+      let vm = exposedVMs.get(child)
+      if (!vm) {
+        // Unwrap public refs without falling back to setup state or the instance.
+        vm = proxyRefs(child.exposed || {})
+        exposedVMs.set(child, vm)
+      }
+      this.vm = vm as Exposed
+    }
   }
 
-  abstract exists(): boolean
+  protected getRootNodes(): Node[] {
+    if (this.state.isRoot) return Array.from(this.mountContainer.childNodes)
+    if (!this.exists()) return []
+    // A render effect can replace the roots without remounting the component.
+    // Keep queries inside the original mount container, even for moved DOM.
+    return getVaporRootNodes(this.state.child).filter(node =>
+      this.mountContainer.contains(node)
+    )
+  }
 
-  protected abstract getDescendants(): ReadonlyMap<number, ObservedChild>
+  protected findAllDOMElements(selector: string): Element[] {
+    // The root queries the container in DOM order; children can share that
+    // container with siblings, so they query only their own rendered roots.
+    if (this.state.isRoot) {
+      return Array.from(this.mountContainer.querySelectorAll(selector))
+    }
+    // The Omit above hides protected methods from the type of super.
+    return BaseWrapper.prototype['findAllDOMElements'].call(this, selector)
+  }
+
+  get element(): Node {
+    const nodes = this.getRootNodes()
+    if (this.state.isRoot) {
+      return getVaporRootElement(nodes) ?? this.mountContainer
+    }
+    // Never fall back to a parent element that can contain sibling components.
+    const root = getVaporRootElement(nodes, 'first-node')
+    if (!root) throw new Error('Vapor child has no DOM in the mount container')
+    return root
+  }
+
+  exists(): boolean {
+    const state = this.state
+    if (state.isRoot) return state.mounted
+    // The instance can still hold an old block after removal from the index.
+    return state.descendants.get(state.child.uid) === state.child
+  }
 
   private *matchingComponents<T>(
     selector: T
@@ -261,7 +353,12 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
       throw new Error('Component discovery is not supported for Vapor')
     }
 
-    const descendantsByUid = this.getDescendants()
+    // Reading the live index can throw without DevTools. Defer it to discovery
+    // so a native mount still supports DOM-only tests in those builds.
+    const state = this.state
+    const descendantsByUid = state.isRoot
+      ? getVaporAppDescendants(state.app)
+      : state.descendants
     const scope = this.discoveryScope
     if (!scope) return
 
@@ -337,7 +434,7 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
         continue
 
       const wrapper = isVaporInstance(child)
-        ? new VaporChildWrapper(this.mountContainer, child, descendantsByUid)
+        ? new VaporWrapper(this.mountContainer, child, descendantsByUid)
         : ref
           ? createVueWrapper(null, ref as ComponentPublicInstance)
           : createVdomChildWrapper(child)
@@ -404,117 +501,12 @@ abstract class VaporDOMWrapper<Props> extends VaporDOMBase {
   setData(_data?: Record<string, unknown>): never {
     throw new Error('setData is not supported for Vapor')
   }
-}
-
-// A found child belongs to the existing app; mount controls fail explicitly.
-export class VaporChildWrapper<
-  Exposed,
-  Props = Record<string, unknown>
-> extends VaporDOMWrapper<Props> {
-  readonly vm: Exposed
-
-  constructor(
-    mountContainer: Element,
-    private readonly child: ObservedVaporInstance,
-    private readonly descendantsByUid: ReadonlyMap<number, ObservedChild>
-  ) {
-    super(mountContainer, child)
-    let vm = exposedVMs.get(child)
-    if (!vm) {
-      // Unwrap public refs without falling back to setup state or the instance.
-      vm = proxyRefs(child.exposed || {})
-      exposedVMs.set(child, vm)
-    }
-    this.vm = vm as Exposed
-  }
-
-  protected getDescendants(): ReadonlyMap<number, ObservedChild> {
-    return this.descendantsByUid
-  }
-
-  protected getRootNodes(): Node[] {
-    if (!this.exists()) return []
-    // A render effect can replace the roots without remounting the component.
-    // Keep queries inside the original mount container, even for moved DOM.
-    return getVaporRootNodes(this.child).filter(node =>
-      this.mountContainer.contains(node)
-    )
-  }
-
-  get element(): Node {
-    // Never fall back to the parent element: it can contain sibling components.
-    const root = getVaporRootElement(this.getRootNodes(), 'first-node')
-    if (!root) throw new Error('Vapor child has no DOM in the mount container')
-    return root
-  }
-
-  exists(): boolean {
-    // The instance can still hold an old block after removal from the index.
-    return this.descendantsByUid.get(this.child.uid) === this.child
-  }
-
-  setProps(_props: Partial<Props>): never {
-    throw new Error('You can only use setProps on your mounted component')
-  }
-
-  emitted<N extends EmittedEventName<Props>>(
-    eventName: N
-  ): EmittedArgs<Props, N>[] | undefined
-  emitted<T = unknown>(): Record<string, T[]>
-  emitted<T = unknown[]>(eventName: string): T[] | undefined
-  emitted<T = unknown>(
-    eventName?: string
-  ): Record<string, T[]> | T[] | undefined {
-    return emittedVapor<T>(this.child.appContext.app, eventName, this.child)
-  }
-
-  unmount(): never {
-    throw new Error('wrapper.unmount() can only be called by the root wrapper')
-  }
-}
-
-/** Experimental DOM mounting. `vm` contains only unwrapped expose() bindings. */
-export class VaporWrapper<
-  Exposed = Record<string, unknown>,
-  Props = Record<string, unknown>
-> extends VaporDOMWrapper<Props> {
-  private mounted = true
-
-  constructor(
-    private readonly app: App,
-    readonly vm: Exposed,
-    container: Element,
-    private readonly updateProps: (props: Record<string, unknown>) => void
-  ) {
-    // Discovery only needs root identity and refs, which both Vue 3.x types expose.
-    // Vue leaves _instance unset in builds without DevTools support, so the
-    // root's DOM refs are unavailable there even though CSS DOM queries work.
-    const instance = app._instance
-    super(container, isVaporInstance(instance) ? instance : null)
-    listenToVaporNativeEvents(app, this.getRootNodes())
-    app.onUnmount(() => {
-      this.mounted = false
-    })
-  }
-
-  protected getRootNodes(): Node[] {
-    return Array.from(this.mountContainer.childNodes)
-  }
-
-  protected findAllDOMElements(selector: string): Element[] {
-    return Array.from(this.mountContainer.querySelectorAll(selector))
-  }
-
-  get element(): Node {
-    return getVaporRootElement(this.getRootNodes()) ?? this.mountContainer
-  }
-
-  protected getDescendants(): ReadonlyMap<number, ObservedChild> {
-    return getVaporAppDescendants(this.app)
-  }
 
   setProps(props: Partial<Props>): Promise<void> {
-    this.updateProps(props as Record<string, unknown>)
+    if (!this.state.isRoot) {
+      throw new Error('You can only use setProps on your mounted component')
+    }
+    this.state.updateProps(props as Record<string, unknown>)
     return nextTick()
   }
 
@@ -526,14 +518,20 @@ export class VaporWrapper<
   emitted<T = unknown>(
     eventName?: string
   ): Record<string, T[]> | T[] | undefined {
-    return emittedVapor<T>(this.app, eventName)
-  }
-
-  exists(): boolean {
-    return this.mounted
+    const state = this.state
+    // emittedVapor defaults to the app root; a child must pass its exact instance.
+    return state.isRoot
+      ? emittedVapor<T>(state.app, eventName)
+      : emittedVapor<T>(state.child.appContext.app, eventName, state.child)
   }
 
   unmount(): void {
-    if (this.mounted) this.app.unmount()
+    if (!this.state.isRoot) {
+      throw new Error(
+        'wrapper.unmount() can only be called by the root wrapper'
+      )
+    }
+    // Auto-unmount can run after a test has already unmounted the root.
+    if (this.state.mounted) this.state.app.unmount()
   }
 }

@@ -9,7 +9,13 @@ import {
   nextTick,
   ref
 } from 'vue'
-import { VueWrapper, enableAutoUnmount, flushPromises, mount } from '../../src'
+import {
+  VaporWrapper,
+  VueWrapper,
+  enableAutoUnmount,
+  flushPromises,
+  mount
+} from '../../src'
 import ScriptSetupWithSlottedChild from '../components/ScriptSetupWithSlottedChild.vue'
 import TemplateOnly from '../components/TemplateOnly.vue'
 import CommentedCounter from './CommentedCounter.vue'
@@ -506,14 +512,15 @@ describe('Vapor component discovery', () => {
     )
   })
 
-  test('leaves mount controls on the root wrapper', () => {
+  test('uses VaporWrapper for both roots and children but guards mount controls', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first'] }
     })
     const child = root.findComponent(Counter)
 
-    // The method shapes match VueWrapper, but a child cannot control the mount.
+    expect(root).toBeInstanceOf(VaporWrapper)
+    expect(child).toBeInstanceOf(VaporWrapper)
     expect(() => child.setProps({ label: 'changed' })).toThrow(
       'You can only use setProps on your mounted component'
     )
