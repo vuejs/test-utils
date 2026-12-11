@@ -13,6 +13,7 @@ import {
   type DefineComponent,
   type DirectiveBinding,
   type VNode,
+  defineComponent,
   h
 } from 'vue'
 import Counter from '../tests/vapor/Counter.vue'
@@ -66,6 +67,12 @@ const wrapper = mount(Component, {
   props: { label: 'test' }
 })
 expectType<VaporWrapper>(wrapper)
+expectType<{ label: string }>(wrapper.props())
+expectType<string>(wrapper.props('label'))
+// @ts-expect-error The key must be a declared prop.
+wrapper.props('missing')
+// @ts-expect-error A keyed read must pass its key, even with an explicit type.
+wrapper.props<'label'>()
 
 declare const childConstructorArgs: [Element, never, never]
 // @ts-expect-error The package only exposes the root constructor.
@@ -83,6 +90,7 @@ const either = useVapor ? wrapper : vdom
 expectType<Promise<void>>(either.setProps({ label: 'shared' }))
 expectType<unknown[][] | undefined>(either.emitted('change'))
 expectType<Promise<void>>(either.setValue('shared', 'label'))
+expectType<string>(either.props('label'))
 expectType<Record<string, unknown>>(wrapper.vm)
 expectType<unknown>(wrapper.vm.count)
 // @ts-expect-error Exposed bindings are unknown, not a full public instance.
@@ -93,6 +101,40 @@ wrapper.setProps({ label: 1 })
 expectType<Record<string, unknown[]>>(wrapper.emitted())
 expectType<unknown[][] | undefined>(wrapper.emitted('change'))
 expectType<[number][] | undefined>(wrapper.emitted<[number]>('change'))
+
+const runtimeProps = {
+  count: { type: Number, default: 1 },
+  isActive: Boolean,
+  note: String,
+  unset: { type: Boolean, default: undefined }
+}
+const OptionsRoot = defineComponent({ props: runtimeProps })
+const optionsRoot = mount(OptionsRoot, { experimentalVapor: true })
+const NativeOptionsChild = { __vapor: true as const, props: runtimeProps }
+const plainOptionsRoot = mount(NativeOptionsChild, { experimentalVapor: true })
+const optionsChild = wrapper.getComponent(NativeOptionsChild)
+const mixedChild = wrapper.getComponent({ props: runtimeProps })
+for (const optionsWrapper of [
+  optionsRoot,
+  plainOptionsRoot,
+  optionsChild,
+  mixedChild
+]) {
+  const resolved = optionsWrapper.props()
+  expectType<number>(resolved.count)
+  expectType<boolean>(resolved.isActive)
+  expectType<string | undefined>(resolved.note)
+  expectType<boolean | undefined>(resolved.unset)
+  expectType<number>(optionsWrapper.props('count'))
+  expectType<boolean>(optionsWrapper.props('isActive'))
+  expectType<string | undefined>(optionsWrapper.props('note'))
+  // @ts-expect-error The prop is still possibly undefined.
+  expectType<string>(optionsWrapper.props('note'))
+  // @ts-expect-error An explicit undefined default overrides Boolean casting.
+  expectType<boolean>(optionsWrapper.props('unset'))
+  // @ts-expect-error The key does not belong to the component.
+  optionsWrapper.props('missing')
+}
 
 const emitter = mount(EventRoot, { experimentalVapor: true })
 expectType<[number, string][] | undefined>(emitter.emitted('change'))
@@ -125,7 +167,7 @@ for (const child of wrapper.findAllComponents(ScriptSetup)) {
 const sfcChild = wrapper.getComponent(Counter)
 expectType<number>(sfcChild.vm.count)
 // Shared method shapes do not require narrowing, even for ambiguous SFCs.
-sfcChild.props()
+expectType<{ label: string }>(sfcChild.props())
 expectType<string>(sfcChild.props('label'))
 expectType<Promise<void>>(sfcChild.setProps({ label: 'shared' }))
 expectType<Promise<void>>(sfcChild.setData({ count: 1 }))
@@ -158,7 +200,6 @@ declare const NativeCounter: typeof Counter & { __vapor: true }
 expectType<VaporWrapper<{ count: number }, { label: string }>>(
   wrapper.findComponent(NativeCounter)
 )
-expectType<string>(wrapper.getComponent(NativeCounter).props('label'))
 const publicChild: Omit<
   typeof vdom,
   'vm' | 'findComponent' | 'getComponent' | 'findAllComponents'
@@ -167,6 +208,10 @@ expectType<string>(publicChild.props('label'))
 const vaporChild = wrapper.getComponent(NativeCounter)
 expectType<typeof vaporChild.setProps>(async () => {})
 expectType<typeof vaporChild.unmount>(() => {})
+expectType<{ label: string }>(vaporChild.props())
+expectType<string>(vaporChild.props('label'))
+// @ts-expect-error The keyed getter infers the declared label type.
+expectType<number>(vaporChild.props('label'))
 expectType<number>(vaporChild.getComponent(NativeCounter).vm.count)
 expectType<string>(vaporChild.findComponent(Component).props('label'))
 expectType<VueWrapper<InstanceType<typeof Component>>[]>(
@@ -243,6 +288,26 @@ expectType<string>(plainChild.vm.count)
 
 declare const Functional: (props: { label: string }) => VNode
 expectType<DOMWrapper<Node>[]>(wrapper.findAllComponents(Functional))
+
+declare const NativeFunctional: ((props: { label: string }) => HTMLElement) & {
+  __vapor: true
+}
+const functionalRoot = mount(NativeFunctional, {
+  experimentalVapor: true,
+  props: { label: 'attr' }
+})
+const functionalChild = wrapper.getComponent(NativeFunctional)
+for (const functional of [functionalRoot, functionalChild]) {
+  expectType<undefined>(functional.props().label)
+  expectType<undefined>(functional.props('label'))
+  // @ts-expect-error The getter never returns the fallthrough string.
+  expectType<string>(functional.props('label'))
+}
+
+declare const DeclaredFunctional: typeof NativeFunctional & {
+  props: { label: { type: StringConstructor; required: true } }
+}
+expectType<string>(wrapper.getComponent(DeclaredFunctional).props('label'))
 
 // A generic SFC with required slots is not assignable to FunctionalComponent.
 // Its `__ctx` return type should still resolve to a stateful wrapper.

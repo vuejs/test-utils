@@ -39,6 +39,8 @@ export type ObservedVaporInstance = VaporInstance & {
   uid: number
   type: object
   appContext: { app: App }
+  props: Record<string, unknown>
+  attrs: Record<string, unknown>
   exposed: Record<string, unknown> | null
   exposeProxy: object | null
   refs: Record<string, unknown>

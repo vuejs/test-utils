@@ -15,7 +15,11 @@ import type { GlobalMountOptions, MountingOptions } from './types'
 import { trackInstance } from './utils/autoUnmount'
 import type { VueWrapper } from './vueWrapper'
 import { createVueWrapper } from './wrapperFactory'
-import { type VaporExposed, VaporWrapper } from './vaporWrapper'
+import {
+  type VaporExposed,
+  type VaporResolvedProps,
+  VaporWrapper
+} from './vaporWrapper'
 
 type ShimSlotReturnType<T> = T extends (...args: infer P) => any
   ? (...args: P) => any
@@ -105,7 +109,7 @@ export function mount<
           Omit<P, keyof ComponentProps<C>>
       >
     >
-  : VaporWrapper<VaporExposed<C>, ComponentProps<C>>
+  : VaporWrapper<VaporExposed<C>, ComponentProps<C>, VaporResolvedProps<C>>
 
 // implementation
 export function mount(
