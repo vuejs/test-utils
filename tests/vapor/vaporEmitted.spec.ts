@@ -1,0 +1,191 @@
+import { afterEach, assert, describe, expect, test, vi } from 'vitest'
+import { createVaporApp } from 'vue'
+import { enableAutoUnmount, mount } from '../../src'
+import ConditionalRoot from './ConditionalRoot.vue'
+import Counter from './Counter.vue'
+import DiscoveryParent from './DiscoveryParent.vue'
+import EventRoot from './EventRoot.vue'
+
+describe('Vapor emitted', () => {
+  enableAutoUnmount(afterEach)
+
+  test('records root component emits but not native events on a multi-root mount', async () => {
+    const wrapper = mount(EventRoot, { experimentalVapor: true })
+
+    await wrapper.get('#native').trigger('click')
+    await wrapper.get('.counter button').trigger('click')
+    expect(wrapper.emitted()).toEqual({ ready: [[]] })
+    expect(wrapper.emitted('change')).toBeUndefined()
+
+    await wrapper.get('#root').trigger('click')
+    await wrapper.get('#root').trigger('click')
+    expect(wrapper.emitted('change')).toEqual([
+      [7, 'root'],
+      [7, 'root']
+    ])
+    expect(wrapper.emitted('click')).toBeUndefined()
+  })
+
+  test('records custom events per child instance before lookup', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] },
+      global: { components: { Bridge: EventRoot } }
+    })
+
+    await root.get('[aria-label="second"] button').trigger('click')
+    const [first, second] = root.findAllComponents(Counter)
+    assert(first && second, 'Expected to find both Vapor children')
+
+    expect(second.emitted()).toEqual({ change: [[1]] })
+    expect(second.emitted('change')).toEqual([[1]])
+    expect(first.emitted('change')).toBeUndefined()
+    expect(root.emitted('change')).toBeUndefined()
+
+    root.unmount()
+    expect(second.emitted()).toEqual({})
+  })
+
+  test('records setup emits from a discovered Vapor child', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: EventRoot } }
+    })
+
+    expect(root.getComponent(EventRoot).emitted('ready')).toEqual([[]])
+    expect(root.emitted('ready')).toBeUndefined()
+  })
+
+  test('records native events on the initial element root unless declared as an emit', async () => {
+    const wrapper = mount(ConditionalRoot, {
+      experimentalVapor: true,
+      props: { show: true }
+    })
+    const button = wrapper.get('button').element
+    const focus = new Event('focus')
+
+    button.dispatchEvent(focus)
+    await wrapper.trigger('click')
+    expect(wrapper.emitted('focus')).toEqual([[focus]])
+    expect(wrapper.emitted('click')).toEqual([['component']])
+
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await wrapper.trigger('focus')
+    expect(wrapper.emitted('focus')).toEqual([[focus]])
+  })
+
+  test('keeps recording when another Vapor app is created outside VTU', async () => {
+    const hook = {
+      emit: vi.fn<(event: string, ...payload: unknown[]) => void>(),
+      cleanupBuffer: () => false
+    }
+    vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', hook)
+
+    try {
+      const first = mount(Counter, {
+        experimentalVapor: true,
+        props: { label: 'First' }
+      })
+      const second = mount(DiscoveryParent, {
+        experimentalVapor: true,
+        props: { ids: ['before'] },
+        global: { components: { Bridge: EventRoot } }
+      })
+      await first.get('button').trigger('click')
+      expect(
+        second.findAllComponents(Counter).map(child => child.text())
+      ).toEqual(['before:0'])
+
+      // App creation alone resets Vue's runtime hook, even without a mount.
+      createVaporApp(Counter)
+      await first.get('button').trigger('click')
+      await second.setProps({ ids: ['after'] })
+
+      expect(first.emitted('change')).toEqual([[1], [2]])
+      expect(
+        second.findAllComponents(Counter).map(child => child.text())
+      ).toEqual(['after:0'])
+      const events = hook.emit.mock.calls.map(([event]) => event)
+      expect(events.filter(event => event === 'component:emit')).toHaveLength(2)
+      expect(events).toContain('component:removed')
+
+      first.unmount()
+      createVaporApp(Counter)
+      await second.get('button').trigger('click')
+      expect(second.getComponent(Counter).emitted('change')).toEqual([[1]])
+      second.unmount()
+      expect(Reflect.get(globalThis, '__VUE_DEVTOOLS_GLOBAL_HOOK__')).toBe(hook)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('records events after a global stub restores an old VTU hook', async () => {
+    const key = '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    const first = mount(Counter, {
+      experimentalVapor: true,
+      props: { label: 'First' }
+    })
+
+    // Vitest saves the live bridge, then restores it after its owner unmounts.
+    vi.stubGlobal(key, { emit() {} })
+    try {
+      first.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    try {
+      const vdom = mount({ emits: ['change'], template: '<div />' })
+      vdom.vm.$emit('change', 'vdom')
+      expect(vdom.emitted('change')).toEqual([['vdom']])
+
+      const vapor = mount(Counter, {
+        experimentalVapor: true,
+        props: { label: 'Next' }
+      })
+      createVaporApp(Counter)
+      await vapor.get('button').trigger('click')
+      expect(vapor.emitted('change')).toEqual([[1]])
+      vapor.unmount()
+      expect(Object.getOwnPropertyDescriptor(globalThis, key)).toEqual(original)
+    } finally {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
+  test('isolates history per mount without changing mount listeners', async () => {
+    const onChange = vi.fn<(value: number) => void>()
+    const first = mount(Counter, {
+      experimentalVapor: true,
+      props: { label: 'First', onChange }
+    })
+    const second = mount(Counter, {
+      experimentalVapor: true,
+      props: { label: 'Second' }
+    })
+    createVaporApp(Counter)
+    expect(first.emitted()).toEqual({})
+    await first.get('button').trigger('click')
+    await first.get('button').trigger('click')
+    await second.get('button').trigger('click')
+
+    expect(onChange.mock.calls).toEqual([[1], [2]])
+    expect(first.emitted('change')).toEqual([[1], [2]])
+    expect(second.emitted('change')).toEqual([[1]])
+    expect(first.emitted('click')).toEqual([
+      [expect.any(MouseEvent)],
+      [expect.any(MouseEvent)]
+    ])
+    expect(second.emitted('click')).toEqual([[expect.any(MouseEvent)]])
+
+    first.unmount()
+    await second.get('button').trigger('click')
+    expect(first.emitted()).toEqual({})
+    expect(second.emitted('change')).toEqual([[1], [2]])
+  })
+})

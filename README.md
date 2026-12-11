@@ -13,6 +13,280 @@ Component testing utils for Vue 3.
 
 Get started with the [documentation](https://test-utils.vuejs.org/).
 
+## Experimental Vapor mounting
+
+Compiled `<script setup vapor>` components can opt in to DOM mounting on Vue 3.6
+(currently tested on RC.17) using Vue's ESM builds:
+
+```ts
+import { mount } from '@vue/test-utils'
+import Counter from './Counter.vue'
+
+const wrapper = mount(Counter, {
+  experimentalVapor: true,
+  props: { label: 'Count' }
+})
+expect(wrapper.get('button').text()).toBe('Count:0')
+await wrapper.get('button').trigger('click')
+expect(wrapper.emitted('change')).toEqual([[1]])
+wrapper.unmount()
+```
+
+`experimentalVapor: true` mounts the component as the root of a native
+`createVaporApp`. Pure Vapor trees need no plugin. If the tree also renders VDOM
+components, pass `global: { plugins: [vaporInteropPlugin] }` just as you would
+install the plugin in your app. Test Utils never installs interop automatically.
+
+The returned `VaporWrapper` supports CSS-based DOM assertions/interactions and
+manual or automatic unmounting. `vm` contains only unwrapped `defineExpose()` bindings (an empty object
+without `defineExpose`), typed from `defineExpose()` for `<script setup vapor>`
+components and as `Record<string, unknown>` otherwise. It is not a
+`ComponentPublicInstance` and does not expose implicit setup state. Native wrapper
+queries read the mount container.
+
+Pass initial props to `mount()` and update the mounted root with
+`await wrapper.setProps(...)`. On the root and discovered Vapor children,
+`props()` and `props('key')` read the wrapped component's current resolved props,
+including defaults and Boolean casting, without fallthrough attrs. These reads
+require a Vue development build or a production build with DevTools enabled.
+Without DevTools support, Vue does not expose the root instance and prop reads
+throw.
+
+On Vapor wrappers, `emit()` and wrapper-level `setValue()` throw. Use a DOM
+wrapper to set form values.
+
+Native Vapor mounts do not accept `mount({ data })`. On Vapor wrappers,
+`setData()` is marked deprecated and always throws.
+For initial state, read a prop or injected value during setup. For example, in
+`<script setup vapor>`:
+
+```ts
+import { inject, ref } from 'vue'
+
+const props = defineProps({ initial: Number })
+const count = ref(props.initial ?? inject('seed', 2))
+```
+
+Pass `props: { initial: 7 }` to `mount()`, or omit the prop and pass
+`global: { provide: { seed: 7 } }`. Calling `setProps({ initial: 8 })` later
+updates the prop without reinitializing `count`.
+
+For later changes, prefer a DOM interaction or an existing public method on
+`wrapper.vm`. Write to an exposed ref only if it is writable and already part
+of the component's public API, and await `nextTick()` before asserting the DOM.
+
+`emitted()` records component emits per Vapor instance, including emits during
+setup and before child lookup. Only the mounted Vapor root also records native
+DOM events on the single element root present at mount, if there is one. Names
+declared in the root component's `emits` are recorded only as component emits.
+It requires Vue's development build or a production bundler build with
+`__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
+`emitted()` throws.
+
+On native Vapor root and child wrappers, component discovery matches descendants
+by exact component definition or by name, for example
+`findComponent({ name: 'MyCounter' })`. Name selectors accept PascalCase,
+camelCase and kebab-case. They use the component's own name (including the
+inferred SFC name) first. For unnamed components, lookup can use a local or
+global registration alias or a `<script setup>` import alias. An alias matches
+the component definition in the relevant registry or setup bindings, regardless
+of the tag used to render the instance. Inlined templates can omit import
+bindings, and native Vapor slot outlets don't expose the slot provider for alias
+lookup.
+
+`findComponent({ ref: 'counter' })` and `getComponent({ ref: 'counter' })`
+look up a component template ref owned by the current wrapper. As with
+`VueWrapper`, a ref inside `v-for` selects its first entry. A ref to a DOM node
+does not match a component. `findAllComponents` does not accept ref selectors.
+
+Use `find({ ref: 'button' })` or `get({ ref: 'button' })` for a DOM template ref
+owned by the current wrapper. These methods ignore refs to component instances
+and use the first entry of a `v-for` ref. DOM ref queries require the same
+DevTools-enabled Vue build as component discovery; CSS DOM queries do not.
+
+All three component discovery methods also accept a CSS string such as
+`'.counter'`. CSS matches component root elements, not elements nested inside
+them. A multi-root Vapor child can match any of its element roots. When
+descendants share a matching root, the outermost descendant wins for that
+element. Each matched component is returned once, in mount notification order.
+When an ancestor and a nested component match on different elements, the nested
+component can be returned first because it may finish mounting before its
+ancestor. Unlike regular `VueWrapper` CSS discovery, a native Vapor wrapper
+never matches the component it wraps, even on a mounted root.
+
+A child wrapper searches only its own subtree, not itself or its siblings.
+Install `vaporInteropPlugin` in `global.plugins` to render and discover VDOM
+descendants. `findComponent(Child)`
+returns the first live match or an empty wrapper; `getComponent(Child)` returns
+the same match or throws.
+`findAllComponents(Child)` returns one wrapper per live match, even if instances
+share a DOM root, or `[]` if there are no matches. Matches follow mount
+notification order, not DOM order after a keyed move. Deactivated KeepAlive
+subtrees are excluded until reactivation. Both `mount()` and Vapor component
+matches return a `VaporWrapper`. Each wrapper scopes DOM queries to its component,
+provides an exposed-only `vm`, and reports its own events via `emitted()`.
+Only the mount root supports `setProps()` and `unmount()`; both methods throw
+when called on a child wrapper. VDOM matches return
+the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
+mount-root controls. Discovery requires the same DevTools-enabled build as
+`emitted()`.
+Typed definitions return renderer-specific wrappers where the types identify the
+renderer. Ambiguous SFCs and options return a union: common method shapes are
+callable without narrowing, but unsupported Vapor operations still throw and
+`vm` does not promise VDOM internals. For an ambiguous discovery result,
+narrow with `child instanceof VueWrapper` before chaining component discovery:
+the two renderers have different selector overloads.
+
+Name selectors cannot infer exposed bindings. To match VDOM discovery's API,
+the types for `{ name }` and `ComponentOptions` selectors expose `vm` and
+`props()`. A name lookup that matches a functional VDOM component still returns
+a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
+and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
+before using component-only methods when a functional match is possible.
+
+Shallow mounting and stubs, mounting-option slots/mixins/mocks and SSR
+are also unsupported.
+`global.directives` must use the Vapor function signature
+`(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
+in `config.global` for VDOM tests (mocks, mixins, stubs and
+`renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
+defaults for VDOM mounts; passing them explicitly to `mount()` throws. The first
+Vapor mount that ignores such defaults logs a one-time warning listing them.
+Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
+mounts. Existing VDOM mounting remains compatible with Vue 3.5.
+
+Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
+or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:
+
+```ts
+import { mount } from '@vue/test-utils'
+
+const wrapper = mount(
+  { template: '<p>{{ $t("hello") }}</p>' },
+  { global: { mocks: { $t: (key: string) => `test:${key}` } } }
+)
+expect(wrapper.text()).toBe('test:hello')
+```
+
+For a native Vapor component, replace a dependency its setup reads. For example,
+inject a translation function in `Greeting.vue`:
+
+```vue
+<script setup vapor lang="ts">
+import { inject } from 'vue'
+
+const t = inject<(key: string) => string>('translate')!
+</script>
+
+<template>
+  <p>{{ t('hello') }}</p>
+</template>
+```
+
+```ts
+import { mount } from '@vue/test-utils'
+import Greeting from './Greeting.vue'
+
+const wrapper = mount(Greeting, {
+  experimentalVapor: true,
+  global: { provide: { translate: (key: string) => `test:${key}` } }
+})
+expect(wrapper.text()).toBe('test:hello')
+```
+
+If setup imports a composable directly, mock its module (for example, with
+Vitest's `vi.mock`). Native Vapor components run setup without merging or
+applying Options API options, so `global.mixins` cannot add `data`, methods,
+or Options API hooks. Put shared behavior in a composable and test it with
+controlled inputs, such as a ref passed as an argument or a service supplied
+through `global.provide` if the composable injects it.
+
+### Testing slots in a native Vapor component
+
+`mount()` cannot pass `slots` to a native Vapor app root. To test slots without
+interop, mount a compiled Vapor test parent and provide the slots in its
+template. For example, if `Card` has default, `title`, and `details` slots and a
+button that increments the `count` it passes to `details`:
+
+```vue
+<!-- CardHarness.vue -->
+<script setup vapor>
+import Card from './Card.vue'
+</script>
+
+<template>
+  <Card>
+    <p>Default content</p>
+    <template #title>My card</template>
+    <template #details="{ count }">
+      <span data-test="count">{{ count }}</span>
+    </template>
+  </Card>
+</template>
+```
+
+```ts
+import { mount } from '@vue/test-utils'
+import CardHarness from './CardHarness.vue'
+
+const wrapper = mount(CardHarness, { experimentalVapor: true })
+expect(wrapper.get('[data-test="count"]').text()).toBe('0')
+await wrapper.get('button').trigger('click')
+expect(wrapper.get('[data-test="count"]').text()).toBe('1')
+```
+
+The wrapper targets `CardHarness`, and `Card` is its child. The compiled slot
+template updates when `Card` changes the scoped slot prop.
+
+### Configuring the Vapor runtime and interop
+
+Vapor is only included in Vue's ESM builds. In jsdom or happy-dom, Vitest loads
+the Node (CommonJS) builds of Vue and Test Utils, which have no Vapor support.
+Importing a Vapor SFC then fails before Test Utils runs with
+`TypeError: defineVaporComponent is not a function`. If only Test Utils still
+loads its CommonJS build, `mount()` throws
+`experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp`.
+Point Vitest to the ESM builds instead:
+
+```ts
+// vitest.config.ts
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  plugins: [vue()],
+  resolve: {
+    alias: [
+      {
+        find: /^@vue\/test-utils$/,
+        replacement: fileURLToPath(
+          new URL(
+            './node_modules/@vue/test-utils/dist/vue-test-utils.esm-bundler.mjs',
+            import.meta.url
+          )
+        )
+      },
+      { find: /^vue$/, replacement: 'vue/dist/vue.esm-bundler.js' },
+      {
+        find: /^@vue\/(runtime-dom|runtime-core|reactivity|shared)$/,
+        replacement: '@vue/$1/dist/$1.esm-bundler.js'
+      }
+    ]
+  },
+  test: {
+    environment: 'jsdom',
+    server: { deps: { inline: ['@vue/test-utils'] } }
+  }
+})
+```
+
+VDOM components rendering Vapor children can be mounted without
+`experimentalVapor` by installing `vaporInteropPlugin` in `global.plugins`.
+DOM assertions, `setProps` and `emitted` work on the VDOM wrapper, but
+`findComponent`/`findAllComponents` throw when they match a Vapor component, and
+VDOM components rendered inside a Vapor component cannot be found.
+
 ## Coming from Vue 2 + Test Utils v1?
 
 [Check the migration guide](https://test-utils.vuejs.org/migration/). It's still a work in progress. If you find a problem or something that doesn't work that previously did in Vue Test Utils v1, please open an issue.

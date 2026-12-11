@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-expressions */
 import { expectType } from './index'
-import { defineComponent, h } from 'vue'
+import { type ComponentPublicInstance, defineComponent, h } from 'vue'
 import { mount, shallowMount } from '../src'
 import type { VueWrapper } from '../src'
 import EmitsSfc from './EmitsSfc.vue'
@@ -208,6 +208,19 @@ expectType<boolean>(domWrapper.classes('class'))
 
 // props
 expectType<{ [key: string]: any }>(wrapper.props())
+
+export function getProp<
+  T extends ComponentPublicInstance,
+  K extends keyof T['$props']
+>(wrapper: VueWrapper<T>, key: K): T['$props'][K] {
+  return wrapper.props(key)
+}
+
+export function getUppercaseLabel<
+  T extends ComponentPublicInstance<{ label: string }>
+>(wrapper: VueWrapper<T>): string {
+  return wrapper.props('label').toUpperCase()
+}
 
 const ComponentWithProps = defineComponent({
   props: {
