@@ -62,7 +62,7 @@ type SetupProps<T extends ComponentPublicInstance> =
 // keys such as `key`, keep their original types. The narrowing comes only from
 // prop metadata, never from same-named instance members such as setup
 // bindings, which are independent of the prop.
-type ResolvedProps<T extends ComponentPublicInstance> = T['$props'] & {
+export type ResolvedProps<T extends ComponentPublicInstance> = T['$props'] & {
   [
     K in Extract<
       keyof T['$props'],
@@ -70,6 +70,8 @@ type ResolvedProps<T extends ComponentPublicInstance> = T['$props'] & {
     > as undefined extends SetupProps<T>[K] ? never : K
   ]-?: SetupProps<T>[K]
 }
+
+declare const allProps: unique symbol
 
 /**
  * Creates a proxy around the VM instance.
@@ -239,10 +241,22 @@ export class VueWrapper<
     return this.componentVM
   }
 
-  props(): ResolvedProps<T>
-  props<Selector extends keyof ResolvedProps<T>>(
-    selector: Selector
-  ): ResolvedProps<T>[Selector]
+  // A shared constraint keeps the getter callable on mixed wrapper types.
+  // Infer the selector for valid keys; expose the full key union to the editor.
+  props<Selector extends PropertyKey = typeof allProps>(
+    ...args:
+      | (typeof allProps extends Selector ? [] : never)
+      | [
+          selector:
+            | (Selector & keyof T['$props'])
+            | (Selector extends keyof T['$props']
+                ? Selector
+                : keyof T['$props'])
+        ]
+  ): (ResolvedProps<T> &
+    Record<PropertyKey, unknown> & {
+      [allProps]: ResolvedProps<T>
+    })[Selector]
   props<Selector extends keyof ResolvedProps<T>>(
     selector?: Selector
   ): ResolvedProps<T> | ResolvedProps<T>[Selector] {
