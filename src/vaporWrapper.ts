@@ -257,6 +257,15 @@ function componentRootElements(child: ObservedChild): Element[] {
   return root instanceof Element ? [root] : []
 }
 
+function isNameSelector(selector: unknown): selector is { name: unknown } {
+  // Only a plain name-only object is a selector. Definitions may inherit options.
+  if (!selector || typeof selector !== 'object') return false
+  const prototype = Object.getPrototypeOf(selector)
+  if (prototype !== Object.prototype && prototype !== null) return false
+  const keys = Reflect.ownKeys(selector)
+  return keys.length === 1 && keys[0] === 'name'
+}
+
 // Reuse BaseWrapper's runtime DOM behavior without inheriting its VDOM discovery
 // overloads: a Vapor lookup can return a different wrapper for the same selector.
 // Omit also turns methods into properties, so leave out exists and setValue
@@ -405,21 +414,12 @@ export class VaporWrapper<
       ref = target
     }
 
-    // Only a plain name-only object is a selector. Definitions may inherit options.
     let name: string | undefined
-    if (typeof selector === 'object' && 'name' in selector) {
-      const prototype = Object.getPrototypeOf(selector)
-      const keys = Reflect.ownKeys(selector)
-      if (
-        (prototype === Object.prototype || prototype === null) &&
-        keys.length === 1 &&
-        keys[0] === 'name'
-      ) {
-        if (typeof selector.name !== 'string') {
-          throw new Error('Component discovery is not supported for Vapor')
-        }
-        name = selector.name
+    if (isNameSelector(selector)) {
+      if (typeof selector.name !== 'string') {
+        throw new Error('Component discovery is not supported for Vapor')
       }
+      name = selector.name
     }
 
     // Map order is mount notification order, not DOM or template order.
@@ -487,6 +487,8 @@ export class VaporWrapper<
     let target = 'specified component'
     if (typeof selector === 'string') {
       target = `component with selector ${selector}`
+    } else if (isNameSelector(selector) && typeof selector.name === 'string') {
+      target = `component with name ${selector.name}`
     } else if (selector && typeof selector === 'object' && 'ref' in selector) {
       target = `component with ref ${selector.ref}`
     }

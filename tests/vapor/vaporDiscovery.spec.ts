@@ -495,6 +495,9 @@ describe('Vapor component discovery', () => {
     expect(scope.findComponent({ name: 'discovery-parent' }).exists()).toBe(
       false
     )
+    expect(() => scope.getComponent({ name: 'ConfirmDialog' })).toThrow(
+      'Unable to get component with name ConfirmDialog within:'
+    )
     expect(scope.findComponent({ name: 'Item' }).exists()).toBe(false)
     expect(scope.getComponent({ name: 'local-item' }).text()).toBe('local')
     expect(root.findAllComponents({ name: 'Bridge' })).toHaveLength(2)
