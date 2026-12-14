@@ -23,9 +23,11 @@ import CommentedMultiRootCounter from './CommentedMultiRootCounter.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import DiscoveryAlias from './DiscoveryAlias.vue'
+import DiscoveryFragments from './DiscoveryFragments.vue'
 import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import DiscoveryScopes from './DiscoveryScopes.vue'
+import DiscoveryTransitionOutlet from './DiscoveryTransitionOutlet.vue'
 import DiscoveryVdomSlot from './DiscoveryVdomSlot.vue'
 import PropsParent from './PropsParent.vue'
 import RecursiveRoot from './RecursiveRoot.vue'
@@ -299,6 +301,69 @@ describe('Vapor component discovery', () => {
     // The matching button is the second element root of the component.
     expect(root.getComponent('button:not(.first)').text()).toBe('0second')
     expect(root.findAllComponents('button')).toHaveLength(1)
+  })
+
+  test('matches the components rendered by root lists and slots', () => {
+    const root = mount(DiscoveryFragments, { experimentalVapor: true })
+
+    expect(
+      root.findAllComponents('.counter').map(child => child.element)
+    ).toEqual(root.findAll('.counter').map(child => child.element))
+    for (const label of ['list-2', 'slotted']) {
+      const selector = `[aria-label="${label}"]`
+      const child = root.getComponent(selector)
+      assert(child instanceof VaporWrapper)
+      expect(child.props('label')).toBe(label)
+      expect(child.element).toBe(root.get(selector).element)
+    }
+  })
+
+  test('matches a component through a slot flattened by Transition', () => {
+    const root = mount(DiscoveryFragments, { experimentalVapor: true })
+
+    expect(
+      root.findAllComponents('.transitioned').map(child => child.element)
+    ).toEqual([root.get('.transitioned').element])
+  })
+
+  test('does not match a Vapor slot outlet by its VDOM slot content', () => {
+    const Bridge = {
+      render: () =>
+        h(DiscoveryOutlet, null, {
+          default: () => h('section', { class: 'vdom-slot' })
+        })
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    const outlet = root.getComponent(DiscoveryOutlet)
+    expect(outlet.get('.vdom-slot').element).toBe(
+      root.get('.vdom-slot').element
+    )
+    expect(root.findAllComponents('.vdom-slot')).toHaveLength(0)
+  })
+
+  test('matches a Vapor Transition outlet by its VDOM slot content', () => {
+    const Bridge = {
+      render: () =>
+        h('div', [
+          h(DiscoveryTransitionOutlet, null, {
+            default: () => h('section', { class: 'vdom-slot' })
+          })
+        ])
+    }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { plugins: [interop], components: { Bridge } }
+    })
+
+    const outlet = root.getComponent('.vdom-slot')
+    expect(outlet).toBeInstanceOf(VaporWrapper)
+    expect(outlet.element).toBe(root.get('.vdom-slot').element)
   })
 
   test('returns a nested CSS match before its ancestor on different roots', () => {

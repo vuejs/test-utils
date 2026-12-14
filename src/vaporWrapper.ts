@@ -250,7 +250,9 @@ function isDiscoverable(
 
 function componentRootElements(child: ObservedChild): Element[] {
   // VDOM CSS discovery uses vnode.el. Vapor blocks can have several roots.
-  if (isVaporInstance(child)) return getVaporRootNodes(child).filter(isElement)
+  if (isVaporInstance(child)) {
+    return getVaporRootNodes(child, true).filter(isElement)
+  }
   const root = child.vnode.el
   return root instanceof Element ? [root] : []
 }
