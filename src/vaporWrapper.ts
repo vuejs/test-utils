@@ -230,11 +230,11 @@ function isInHiddenSuspenseBranch(instance: ObservedChild): boolean {
 
 function isDiscoverable(
   child: ObservedChild,
-  scope: Pick<ObservedVaporInstance, 'refs'>
+  scope?: Pick<ObservedVaporInstance, 'refs'>
 ): boolean {
   // A child lookup only matches strict descendants, even with shared DOM roots.
   if (child === scope) return false
-  let inScope = false
+  let inScope = !scope
   for (
     let current: ObservedChild | null = child;
     current;
@@ -343,12 +343,9 @@ export class VaporWrapper<
 
   protected getRootNodes(): Node[] {
     if (this.state.isRoot) return Array.from(this.mountContainer.childNodes)
-    if (!this.exists()) return []
-    // A render effect can replace the roots without remounting the component.
-    // Keep queries inside the original mount container, even for moved DOM.
-    return getVaporRootNodes(this.state.child).filter(node =>
-      this.mountContainer.contains(node)
-    )
+    if (!this.exists() || !isDiscoverable(this.state.child)) return []
+    // Read the child's live block, including roots mounted in a Teleport target.
+    return getVaporRootNodes(this.state.child)
   }
 
   protected findAllDOMElements(selector: string): Element[] {
@@ -368,7 +365,7 @@ export class VaporWrapper<
     }
     // Never fall back to a parent element that can contain sibling components.
     const root = getVaporRootElement(nodes, 'first-node')
-    if (!root) throw new Error('Vapor child has no DOM in the mount container')
+    if (!root) throw new Error('Vapor child has no rendered DOM')
     return root
   }
 

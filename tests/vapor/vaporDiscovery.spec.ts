@@ -27,6 +27,7 @@ import DiscoveryFragments from './DiscoveryFragments.vue'
 import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import DiscoveryScopes from './DiscoveryScopes.vue'
+import DiscoveryTeleport from './DiscoveryTeleport.vue'
 import DiscoveryTransitionOutlet from './DiscoveryTransitionOutlet.vue'
 import DiscoveryVdomSlot from './DiscoveryVdomSlot.vue'
 import PropsParent from './PropsParent.vue'
@@ -36,6 +37,24 @@ const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
 
 describe('Vapor component discovery', () => {
   enableAutoUnmount(afterEach)
+
+  test('queries a teleported child without widening the root wrapper', async () => {
+    const root = mount(DiscoveryTeleport, { experimentalVapor: true })
+    const child = root.getComponent(Counter)
+    const button = child.get('button')
+
+    expect(document.body.querySelector('.teleported-sibling')).not.toBeNull()
+    expect(child.findAll('button').map(wrapper => wrapper.element)).toEqual([
+      button.element
+    ])
+    expect(root.find('button').exists()).toBe(false)
+    await button.trigger('click')
+    expect(child.get('button').text()).toBe('teleported:1')
+
+    await root.setProps({ teleportDisabled: true })
+    expect(root.get('button').element).toBe(button.element)
+    expect(child.get('button').element).toBe(button.element)
+  })
 
   test('resolves component refs on the current wrapper only', async () => {
     const Bridge = defineComponent({
@@ -96,10 +115,13 @@ describe('Vapor component discovery', () => {
     await nextTick()
     expect(scope.exists()).toBe(true)
     expect(scope.findComponent(selector).exists()).toBe(false)
+    expect(counter.html()).toBe('')
+    expect(counter.find('button').exists()).toBe(false)
 
     shown.value = true
     await nextTick()
     expect(scope.getComponent(selector).vm).toBe(counter.vm)
+    expect(counter.get('button').text()).toBe('cached:0')
   })
 
   test('uses the first entry of a component ref in v-for', async () => {
