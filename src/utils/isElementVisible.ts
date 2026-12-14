@@ -4,18 +4,19 @@
  * Licensed under the MIT License.
  */
 
-function isStyleVisible<T extends Element>(element: T) {
+function isStyleVisible(element: Element, isTarget: boolean) {
   if (!(element instanceof HTMLElement) && !(element instanceof SVGElement)) {
     return false
   }
 
   const { display, visibility, opacity } = getComputedStyle(element)
 
+  // The target's computed visibility already accounts for inheritance and
+  // descendants can explicitly override a hidden ancestor.
   return (
     display !== 'none' &&
-    visibility !== 'hidden' &&
-    visibility !== 'collapse' &&
-    opacity !== '0'
+    opacity !== '0' &&
+    (!isTarget || (visibility !== 'hidden' && visibility !== 'collapse'))
   )
 }
 
@@ -56,11 +57,13 @@ function isHiddenByClosedDetails<T extends Element>(element: T) {
 }
 
 export function isElementVisible<T extends Element>(element: T): boolean {
-  return (
-    element.nodeName !== '#comment' &&
-    isStyleVisible(element) &&
-    isElementVisibleByAttribute(element) &&
-    !isHiddenByClosedDetails(element) &&
-    (!element.parentElement || isElementVisible(element.parentElement))
-  )
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (
+      !isStyleVisible(node, node === element) ||
+      !isElementVisibleByAttribute(node)
+    ) {
+      return false
+    }
+  }
+  return !isHiddenByClosedDetails(element)
 }
