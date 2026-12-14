@@ -106,9 +106,12 @@ DevTools-enabled Vue build as component discovery; CSS DOM queries do not.
 
 All three component discovery methods also accept a CSS string such as
 `'.counter'`. CSS matches component root elements, not elements nested inside
-them. A multi-root Vapor child can match any of its element roots. When
-descendants share a matching root, the outermost descendant wins for that
-element. Each matched component is returned once, in mount notification order.
+them. A multi-root Vapor child can match any of its element roots. A root
+`v-for` or slot outlet does not make its rendered elements CSS matches for the
+parent component, except when `<Transition>` flattens a slot into a root element.
+When descendants share a matching root, the outermost
+descendant wins for that element. Each matched component is returned once, in
+mount notification order.
 When an ancestor and a nested component match on different elements, the nested
 component can be returned first because it may finish mounting before its
 ancestor. Unlike regular `VueWrapper` CSS discovery, a native Vapor wrapper
