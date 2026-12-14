@@ -41,8 +41,11 @@ The returned `VaporWrapper` supports CSS-based DOM assertions/interactions and
 manual or automatic unmounting. `vm` contains only unwrapped `defineExpose()` bindings (an empty object
 without `defineExpose`), typed from `defineExpose()` for `<script setup vapor>`
 components and as `Record<string, unknown>` otherwise. It is not a
-`ComponentPublicInstance` and does not expose implicit setup state. Native wrapper
-queries read the mount container.
+`ComponentPublicInstance` and does not expose implicit setup state. The mounted
+root wrapper queries only the mount container. If an ancestor renders a child
+inside `<Teleport>`, the discovered child wrapper can query its own DOM at the
+target. A wrapper for the component that declares `<Teleport>` does not query
+content moved outside its own rendered roots.
 
 Pass initial props to `mount()` and update the mounted root with
 `await wrapper.setProps(...)`. On the root and discovered Vapor children,
