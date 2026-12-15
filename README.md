@@ -98,9 +98,9 @@ bindings, and native Vapor slot outlets don't expose the slot provider for alias
 lookup.
 
 `findComponent({ ref: 'counter' })` and `getComponent({ ref: 'counter' })`
-look up a component template ref owned by the current wrapper. As with
-`VueWrapper`, a ref inside `v-for` selects its first entry. A ref to a DOM node
-does not match a component. `findAllComponents` does not accept ref selectors.
+look up a component template ref owned by the current wrapper. A ref inside
+`v-for` selects the first matching component in DOM order. A DOM node ref does
+not match a component. `findAllComponents` does not accept ref selectors.
 
 Use `find({ ref: 'button' })` or `get({ ref: 'button' })` for a DOM template ref
 owned by the current wrapper. These methods ignore refs to component instances
@@ -112,12 +112,9 @@ All three component discovery methods also accept a CSS string such as
 them. A multi-root Vapor child can match any of its element roots. A root
 `v-for` or slot outlet does not make its rendered elements CSS matches for the
 parent component, except when `<Transition>` flattens a slot into a root element.
-When descendants share a matching root, the outermost
-descendant wins for that element. Each matched component is returned once, in
-mount notification order.
-When an ancestor and a nested component match on different elements, the nested
-component can be returned first because it may finish mounting before its
-ancestor. Unlike regular `VueWrapper` CSS discovery, a native Vapor wrapper
+When descendants share a matching root, the outermost descendant wins for that
+element. Each matched component is returned once, ordered by its first matching
+root element. Unlike regular `VueWrapper` CSS discovery, a native Vapor wrapper
 never matches the component it wraps, even on a mounted root.
 
 A child wrapper searches only its own subtree, not itself or its siblings.
@@ -125,12 +122,18 @@ Install `vaporInteropPlugin` in `global.plugins` to render and discover VDOM
 descendants. `findComponent(Child)`
 returns the first live match or an empty wrapper; `getComponent(Child)` returns
 the same match or throws.
-`findAllComponents(Child)` returns one wrapper per live match, even if instances
-share a DOM root, or `[]` if there are no matches. Matches follow mount
-notification order, not DOM order after a keyed move. Deactivated KeepAlive
-subtrees are excluded until reactivation. Both `mount()` and Vapor component
-matches return a `VaporWrapper`. Each wrapper scopes DOM queries to its component,
-provides an exposed-only `vm`, and reports its own events via `emitted()`.
+`findAllComponents(Child)` returns one wrapper per live match, or `[]` if there
+are no matches. Matches follow their current DOM position, with outer components
+first when they share a root. An empty block can still have a DOM anchor.
+Matches in another DOM tree, such as content teleported out of a detached mount,
+come after matches in the wrapper's own tree. Further trees follow the mount
+notification order of their first match. Matches with no DOM position come last,
+in mount notification order. Children inside an enabled Teleport use their
+position at the destination, which can differ from VDOM's template order.
+Deactivated KeepAlive subtrees are excluded until reactivation. Both `mount()`
+and Vapor component matches return a `VaporWrapper`. Each wrapper scopes DOM
+queries to its component, provides an exposed-only `vm`, and reports its own
+events via `emitted()`.
 Only the mount root supports `setProps()` and `unmount()`; both methods throw
 when called on a child wrapper. VDOM matches return
 the usual `VueWrapper` (or `DOMWrapper` for a functional component), without
