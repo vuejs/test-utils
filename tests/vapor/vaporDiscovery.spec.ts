@@ -57,6 +57,40 @@ describe('Vapor component discovery', () => {
     expect(child.get('button').element).toBe(button.element)
   })
 
+  test('orders teleported matches at their destination in the document', async () => {
+    const root = mount(DiscoveryTeleport, {
+      experimentalVapor: true,
+      attachTo: document.body,
+      props: { inline: true }
+    })
+    const labels = () =>
+      root.findAllComponents(Counter).map(child => child.text())
+    expect(labels()).toEqual(['inline:0', 'teleported:0'])
+
+    await root.setProps({ teleportDisabled: true })
+    expect(labels()).toEqual(['teleported:0', 'inline:0'])
+  })
+
+  test.each(['inline', 'teleported'] as const)(
+    'puts the detached mount before the Teleport destination when %s mounts first',
+    async first => {
+      const root = mount(DiscoveryTeleport, {
+        experimentalVapor: true,
+        props: {
+          inline: first === 'inline',
+          hideTeleported: first === 'inline'
+        }
+      })
+      expect(root.findComponent(Counter).text()).toBe(`${first}:0`)
+
+      await root.setProps({ inline: true, hideTeleported: false })
+      expect(
+        root.findAllComponents(Counter).map(child => child.text())
+      ).toEqual(['inline:0', 'teleported:0'])
+      expect(root.findComponent(Counter).text()).toBe('inline:0')
+    }
+  )
+
   test('extends native roots and discovered children without changing VDOM or DOM extensions', () => {
     const {
       VaporWrapper: vaporPlugins,
@@ -205,12 +239,14 @@ describe('Vapor component discovery', () => {
     expect(counter.get('button').text()).toBe('cached:0')
   })
 
-  test('uses the first entry of a component ref in v-for', async () => {
+  test('uses the first rendered component with a ref in v-for', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first', 'second'] }
     })
     expect(root.getComponent({ ref: 'counter' }).text()).toBe('first:0')
+    await root.setProps({ ids: ['second', 'first'] })
+    expect(root.getComponent({ ref: 'counter' }).text()).toBe('second:0')
     await root.setProps({ ids: ['second'] })
     expect(root.getComponent({ ref: 'counter' }).text()).toBe('second:0')
     await root.setProps({ ids: [] })
@@ -286,7 +322,7 @@ describe('Vapor component discovery', () => {
     expect(root.get('[aria-label="second"]').text()).toBe('second:0')
   })
 
-  test('keeps the first mounted match after a keyed move', async () => {
+  test('finds the first rendered match after a keyed move', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first', 'second'] }
@@ -295,7 +331,7 @@ describe('Vapor component discovery', () => {
     // Moving the existing instances changes DOM order, not mount order.
     await root.setProps({ ids: ['second', 'first'] })
     expect(root.get('section').text()).toBe('second:0')
-    expect(root.findComponent(Counter).text()).toBe('first:0')
+    expect(root.findComponent(Counter).text()).toBe('second:0')
   })
 
   test('finds the surviving sibling after the first match is removed', async () => {
@@ -312,7 +348,7 @@ describe('Vapor component discovery', () => {
     expect(root.findComponent(Counter).text()).toBe('second:0')
   })
 
-  test('gets the first mounted match after a keyed move', async () => {
+  test('gets the first rendered match after a keyed move', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first', 'second'] }
@@ -320,7 +356,7 @@ describe('Vapor component discovery', () => {
 
     // The first match is now the second counter in DOM order.
     await root.setProps({ ids: ['second', 'first'] })
-    expect(root.getComponent(Counter).text()).toBe('first:0')
+    expect(root.getComponent(Counter).text()).toBe('second:0')
   })
 
   test('throws with the mount HTML when getComponent finds no match', () => {
@@ -335,18 +371,34 @@ describe('Vapor component discovery', () => {
     )
   })
 
-  test('lists all live matches in mount order after a keyed move', async () => {
+  test('lists all live matches in DOM order after a keyed move', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first', 'second', 'removed'] }
     })
 
-    // Moving instances does not reorder matches; a removed instance disappears.
     await root.setProps({ ids: ['second', 'first'] })
     expect(root.findAllComponents(Counter).map(child => child.text())).toEqual([
-      'first:0',
-      'second:0'
+      'second:0',
+      'first:0'
     ])
+    expect(
+      root.findAllComponents({ name: 'Counter' }).map(child => child.text())
+    ).toEqual(['second:0', 'first:0'])
+  })
+
+  test('lists newly inserted components before existing list items', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['b'] }
+    })
+    const labels = () =>
+      root.findAllComponents(Counter).map(child => child.text())
+
+    await root.setProps({ ids: ['a', 'b'] })
+    expect(labels()).toEqual(['a:0', 'b:0'])
+    await root.setProps({ leading: true })
+    expect(labels()).toEqual(['leading:0', 'a:0', 'b:0'])
   })
 
   test('returns an empty list for a definition with no matches', () => {
@@ -359,6 +411,43 @@ describe('Vapor component discovery', () => {
     expect(root.findAllComponents({ ...Counter })).toEqual([])
   })
 
+  test('uses the DOM anchor of a component with an empty conditional root', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], conditional: true, show: true },
+      global: { components: { Bridge: ConditionalRoot } }
+    })
+
+    // Mount the empty component later, at an anchor before the existing sibling.
+    await root.setProps({ mixed: true })
+    expect(
+      root
+        .findAllComponents(ConditionalRoot)
+        .map(child => child.find('button').exists())
+    ).toEqual([false, true])
+    expect(root.getComponent(ConditionalRoot).find('button').exists()).toBe(
+      false
+    )
+  })
+
+  test('puts an indexed component without a DOM position after rendered matches', async () => {
+    const Empty = { __vapor: true as const, name: 'Counter', setup: () => [] }
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: { components: { Bridge: Empty } }
+    })
+    const empty = root.getComponent(Empty)
+    expect(empty.html()).toBe('')
+
+    await root.setProps({ ids: ['rendered'] })
+    const selector = { name: 'Counter' }
+    expect(root.findAllComponents(selector).map(child => child.text())).toEqual(
+      ['rendered:0', '']
+    )
+    expect(root.findComponent(selector).text()).toBe('rendered:0')
+  })
+
   test('lists distinct descendants even when they share a DOM root', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
@@ -368,7 +457,8 @@ describe('Vapor component discovery', () => {
 
     // Both instances render the same span but expose their own depth.
     const children = root.findAllComponents(RecursiveRoot)
-    expect(children.map(child => child.vm.depth).sort()).toEqual([0, 1])
+    expect(children.map(child => child.vm.depth)).toEqual([1, 0])
+    expect(root.findComponent(RecursiveRoot).vm.depth).toBe(1)
     for (const child of children) {
       expect(child.element).toBe(root.get('span').element)
     }
@@ -385,7 +475,7 @@ describe('Vapor component discovery', () => {
     expect(nested.vm).toHaveProperty('depth', 0)
   })
 
-  test('matches CSS against component root elements in mount order', async () => {
+  test('matches CSS against component root elements in DOM order', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: ['first', 'second'], mixed: true },
@@ -395,8 +485,8 @@ describe('Vapor component discovery', () => {
     await root.setProps({ ids: ['second', 'first'] })
     expect(
       root.findAllComponents('.counter').map(child => child.text())
-    ).toEqual(['first:0', 'second:0'])
-    expect(root.findComponent('.counter').text()).toBe('first:0')
+    ).toEqual(['second:0', 'first:0'])
+    expect(root.findComponent('.counter').text()).toBe('second:0')
     expect(root.findComponent('.counter button').exists()).toBe(false)
     expect(() => root.getComponent('.counter button')).toThrow(
       'Unable to get component with selector .counter button'
@@ -469,7 +559,7 @@ describe('Vapor component discovery', () => {
     expect(outlet.element).toBe(root.get('.vdom-slot').element)
   })
 
-  test('returns a nested CSS match before its ancestor on different roots', () => {
+  test('returns an ancestor CSS match before its nested match on different roots', () => {
     const root = mount(DiscoveryScopes, {
       experimentalVapor: true,
       props: { showScope: true },
@@ -481,9 +571,9 @@ describe('Vapor component discovery', () => {
 
     expect(
       root.findAllComponents(selector).map(child => child.element)
-    ).toEqual([inner, outer])
-    expect(root.findComponent(selector).element).toBe(inner)
-    expect(root.getComponent(selector).element).toBe(inner)
+    ).toEqual([outer, inner])
+    expect(root.findComponent(selector).element).toBe(outer)
+    expect(root.getComponent(selector).element).toBe(outer)
   })
 
   test('finds a nested instance but never the scope itself, even with a shared DOM root', () => {

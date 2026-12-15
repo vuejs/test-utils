@@ -258,6 +258,65 @@ function componentRootElements(child: ObservedChild): Element[] {
   return root instanceof Element ? [root] : []
 }
 
+function componentOrderNode(child: ObservedChild): Node | undefined {
+  // Use the start of the rendered block. An empty conditional can still have
+  // a DOM anchor that marks where it belongs among its siblings.
+  if (isVaporInstance(child)) return getVaporRootNodes(child)[0]
+  const node = child.vnode.el
+  return node instanceof Node ? node : undefined
+}
+
+// CSS supplies the root that matched; other selectors use the block's start.
+type ComponentMatch = { child: ObservedChild; node?: Node }
+
+function orderComponentMatches(
+  matches: ComponentMatch[],
+  ownTree: Node,
+  firstOnly: boolean
+): ObservedChild[] {
+  if (matches.length < 2) return matches.map(match => match.child)
+
+  // A teleported child is ranked at its destination. If that destination and
+  // the mount are in different DOM trees, there is no order between them.
+  // Rank the mount's tree first regardless of mount history, then rank other
+  // trees by their first indexed match so the comparator stays transitive.
+  const trees = new Map<Node, number>([[ownTree, 0]])
+  const ranked = matches.map(match => {
+    const node = match.node ?? componentOrderNode(match.child)
+    const root = node?.getRootNode()
+    if (root && !trees.has(root)) trees.set(root, trees.size)
+    return {
+      child: match.child,
+      node,
+      tree: root ? trees.get(root)! : Infinity
+    }
+  })
+  const compare = (a: (typeof ranked)[number], b: (typeof ranked)[number]) => {
+    // Matches without a node share the last rank (Infinity). Keep their
+    // mount notification order via stable sort, or keep the first in a scan.
+    if (a.tree !== b.tree) return a.tree - b.tree
+    if (!a.node || !b.node) return 0
+    // Vue creates ancestors before descendants, so a shared root's outer
+    // instance has the lower UID even if it finishes mounting later.
+    if (a.node === b.node) return a.child.uid - b.child.uid
+    return a.node.compareDocumentPosition(b.node) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+      ? -1
+      : 1
+  }
+
+  if (firstOnly) {
+    // The index is in mount notification order, so we still need to consider
+    // every match. A linear scan picks the winner without sorting the list.
+    return [
+      ranked.reduce((first, match) =>
+        compare(match, first) < 0 ? match : first
+      ).child
+    ]
+  }
+  return ranked.sort(compare).map(match => match.child)
+}
+
 function isNameSelector(selector: unknown): selector is { name: unknown } {
   // Only a plain name-only object is a selector. Definitions may inherit options.
   if (!selector || typeof selector !== 'object') return false
@@ -388,7 +447,8 @@ export class VaporWrapper<
   }
 
   private *matchingComponents<T>(
-    selector: T
+    selector: T,
+    firstOnly = false
   ): IterableIterator<DiscoveryWrapper<T>> {
     if (typeof selector !== 'string' && !isComponent(selector)) {
       throw new Error('Component discovery is not supported for Vapor')
@@ -403,17 +463,17 @@ export class VaporWrapper<
     const scope = this.discoveryScope
     if (!scope) return
 
-    let ref: object | undefined
+    let refs: Set<unknown> | undefined
     if (typeof selector === 'object' && 'ref' in selector) {
       if (typeof selector.ref !== 'string') {
         throw new Error('A component ref selector must have a string ref')
       }
       const value = scope.refs[selector.ref]
-      // As with VueWrapper, a ref in v-for selects only its first entry.
-      const target: unknown = Array.isArray(value) ? value[0] : value
-      if (!target || typeof target !== 'object' || target instanceof Node)
-        return
-      ref = target
+      if (!value || typeof value !== 'object' || value instanceof Node) return
+      // A v-for ref array can keep its old order after a keyed move. Use it
+      // only for membership and rank its live components by DOM position.
+      refs = new Set(Array.isArray(value) ? value : [value])
+      if (!refs.size) return
     }
 
     let name: string | undefined
@@ -424,12 +484,15 @@ export class VaporWrapper<
       name = selector.name
     }
 
-    // Map order is mount notification order, not DOM or template order.
+    const matches: ComponentMatch[] = []
     for (const child of descendantsByUid.values()) {
       const type = child.type
+      let node: Node | undefined
       if (typeof selector === 'string') {
         if (!isDiscoverable(child, scope)) continue
-        const matches = componentRootElements(child).some(root => {
+        // For a multi-root component, a non-matching earlier root should not
+        // pull the component ahead of other CSS matches.
+        node = componentRootElements(child).find(root => {
           if (!root.matches(selector)) return false
 
           // Prefer the outermost indexed descendant sharing this element,
@@ -447,12 +510,13 @@ export class VaporWrapper<
           }
           return true
         })
-        if (!matches) continue
-      } else if (ref) {
+        if (!node) continue
+      } else if (refs) {
         // Vapor refs hold Vue's exposed proxy, not the wrapper's vm proxy.
         // A VDOM ref can also hold the regular public instance proxy.
-        const matchesExposed = child.exposeProxy === ref
-        const matchesPublic = !isVaporInstance(child) && child.proxy === ref
+        const matchesExposed = child.exposeProxy && refs.has(child.exposeProxy)
+        const matchesPublic =
+          !isVaporInstance(child) && child.proxy && refs.has(child.proxy)
         if (!matchesExposed && !matchesPublic) continue
       } else if (name !== undefined) {
         if (!isComponent(type)) continue
@@ -464,11 +528,25 @@ export class VaporWrapper<
       }
       if (typeof selector !== 'string' && !isDiscoverable(child, scope))
         continue
+      matches.push({ child, node })
+    }
 
+    // Construct wrappers only after ranking so a single lookup runs extensions
+    // for the winner alone.
+    for (const child of orderComponentMatches(
+      matches,
+      this.mountContainer.getRootNode(),
+      firstOnly
+    )) {
       const wrapper = isVaporInstance(child)
         ? new VaporWrapper(this.mountContainer, child, descendantsByUid)
-        : ref
-          ? createVueWrapper(null, ref as ComponentPublicInstance)
+        : refs
+          ? createVueWrapper(
+              null,
+              (child.exposeProxy && refs.has(child.exposeProxy)
+                ? child.exposeProxy
+                : child.proxy) as ComponentPublicInstance
+            )
           : createVdomChildWrapper(child)
       // Only a definition selector ties the wrapper's bindings to the selector type.
       yield wrapper as DiscoveryWrapper<T>
@@ -476,8 +554,7 @@ export class VaporWrapper<
   }
 
   findComponent<T>(selector: T): DiscoveryWrapper<T> {
-    // Stop at the first match without wrapping the remaining instances.
-    for (const child of this.matchingComponents(selector)) return child
+    for (const child of this.matchingComponents(selector, true)) return child
     return createWrapperError('VueWrapper')
   }
 
