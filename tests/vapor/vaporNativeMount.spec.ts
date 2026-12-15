@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { type App, nextTick, ref, watchEffect } from 'vue'
 import {
+  config,
   enableAutoUnmount,
   mount,
   renderToString,
@@ -682,6 +683,43 @@ describe('Vapor native mount', () => {
   })
 
   describe('failed mount cleanup', () => {
+    test('unmounts the Vapor app when a wrapper extension throws', () => {
+      const { VaporWrapper } = config.plugins
+      const originalPlugins = VaporWrapper.installedPlugins.slice()
+      const host = document.createElement('div')
+      const sibling = host.appendChild(document.createElement('p'))
+      const cleanup = vi.fn<() => void>()
+      const error = new Error('wrapper extension failed')
+      let app: App | undefined
+
+      try {
+        VaporWrapper.install(() => {
+          throw error
+        })
+        expect(() =>
+          mount(Greeting, {
+            experimentalVapor: true,
+            attachTo: host,
+            props: { name: 'Ada' },
+            global: {
+              plugins: [
+                instance => {
+                  app = instance
+                  app.onUnmount(cleanup)
+                }
+              ]
+            }
+          })
+        ).toThrow(error)
+
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(Array.from(host.children)).toEqual([sibling])
+      } finally {
+        VaporWrapper.installedPlugins = originalPlugins
+        if (!cleanup.mock.calls.length) app?.unmount()
+      }
+    })
+
     test('removes the attached container when setup reports an error', () => {
       const host = document.createElement('div')
       // Counter calls observe from its first setup effect.

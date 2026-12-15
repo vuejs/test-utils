@@ -158,8 +158,8 @@ in `config.global` for VDOM tests (mocks, mixins, stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
 defaults for VDOM mounts; passing them explicitly to `mount()` throws. The first
 Vapor mount that ignores such defaults logs a one-time warning listing them.
-Default transition stubs and VueWrapper plugin extensions do not apply to Vapor
-mounts. Existing VDOM mounting remains compatible with Vue 3.5.
+Default transition stubs do not apply to Vapor mounts. Existing VDOM mounting
+remains compatible with Vue 3.5.
 
 Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
 or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:
@@ -206,6 +206,28 @@ applying Options API options, so `global.mixins` cannot add `data`, methods,
 or Options API hooks. Put shared behavior in a composable and test it with
 controlled inputs, such as a ref passed as an argument or a service supplied
 through `global.provide` if the composable injects it.
+
+### Extending native Vapor wrappers
+
+Register extensions before mounting with `config.plugins.VaporWrapper.install()`.
+The callback receives a `VaporWrapper` for either the mounted root or a child
+found by a component query. Use the wrapper's DOM queries to stay within its
+scope and handle multiple roots. Vapor's `vm` does not provide VDOM APIs such
+as `vm.$el`.
+
+```js
+import { config } from '@vue/test-utils'
+
+config.plugins.VaporWrapper.install(wrapper => ({
+  // Use simple, fixed test IDs such as "checkout".
+  getByTestId: id => wrapper.get(`[data-testid="${id}"]`)
+}))
+```
+
+VDOM wrappers and DOM query results still use their own `VueWrapper` and
+`DOMWrapper` registries. These wrapper extensions are separate from
+`global.plugins`, which installs Vue app plugins. In TypeScript, augment
+`VaporWrapper` in `@vue/test-utils` to declare added methods for roots and children.
 
 ### Testing slots in a native Vapor component
 

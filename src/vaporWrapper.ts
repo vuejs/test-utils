@@ -13,6 +13,7 @@ import type {
   ComponentProps
 } from 'vue-component-type-helpers'
 import BaseWrapper from './baseWrapper'
+import { config } from './config'
 import type { DOMWrapper } from './domWrapper'
 import {
   type ObservedChild,
@@ -348,6 +349,7 @@ export class VaporWrapper<
       }
       this.vm = vm as Exposed
     }
+    config.plugins.VaporWrapper.extend(this as VaporWrapper)
   }
 
   protected getRootNodes(): Node[] {
