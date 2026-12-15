@@ -192,8 +192,7 @@ export function mount(
     app.config.errorHandler = originalErrorHandler
   }
 
-  if (errorsOnMount.length) {
-    // Vue finished mounting despite the captured error, so tear down the app.
+  const failAfterMount = (error: unknown): never => {
     try {
       app.unmount()
     } catch {
@@ -201,13 +200,23 @@ export function mount(
     } finally {
       el.remove()
     }
-    throw errorsOnMount[0]
+    throw error
+  }
+
+  if (errorsOnMount.length) {
+    // Vue finished mounting despite the captured error, so tear down the app.
+    failAfterMount(errorsOnMount[0])
   }
 
   if (!componentRef) {
-    const wrapper = new VaporWrapper(app, vm, el, setProps)
-    trackInstance(wrapper)
-    return wrapper
+    try {
+      const wrapper = new VaporWrapper(app, vm, el, setProps)
+      trackInstance(wrapper)
+      return wrapper
+    } catch (error) {
+      // Wrapper extensions run after Vue has mounted the app.
+      return failAfterMount(error)
+    }
   }
 
   const appRef = componentRef.value! as ComponentPublicInstance

@@ -12,6 +12,7 @@ import {
 import {
   VaporWrapper,
   VueWrapper,
+  config,
   enableAutoUnmount,
   flushPromises,
   mount
@@ -54,6 +55,86 @@ describe('Vapor component discovery', () => {
     await root.setProps({ teleportDisabled: true })
     expect(root.get('button').element).toBe(button.element)
     expect(child.get('button').element).toBe(button.element)
+  })
+
+  test('extends native roots and discovered children without changing VDOM or DOM extensions', () => {
+    const {
+      VaporWrapper: vaporPlugins,
+      VueWrapper: vuePlugins,
+      DOMWrapper
+    } = config.plugins
+    const originalVaporPlugins = vaporPlugins.installedPlugins.slice()
+    const vdomPlugins = vuePlugins.installedPlugins.slice()
+    const domPlugins = DOMWrapper.installedPlugins.slice()
+    const Bridge = defineComponent({ render: () => h('article', 'mixed') })
+    const setupTexts: string[] = []
+
+    try {
+      vaporPlugins.install(wrapper => {
+        setupTexts.push(wrapper.text())
+        return { getText: (selector: string) => wrapper.get(selector).text() }
+      })
+      vuePlugins.install(wrapper => ({ rootTag: wrapper.vm.$el.nodeName }))
+      DOMWrapper.install(() => ({ isDOMResult: true }))
+
+      const root = mount(DiscoveryScopes, {
+        experimentalVapor: true,
+        props: { showScope: false },
+        global: { plugins: [interop], components: { Bridge } }
+      })
+
+      expect(setupTexts).toEqual(['outside:0mixed'])
+      expect(root).toHaveProperty('getText', expect.any(Function))
+      expect(root).not.toHaveProperty('rootTag')
+      expect(root).not.toHaveProperty('isDOMResult')
+      const [child] = root.findAllComponents(Counter)
+      assert(child instanceof VaporWrapper)
+      assert('getText' in child)
+      const getText = child.getText
+      assert(typeof getText === 'function')
+      expect(getText('button')).toBe('outside:0')
+      expect(() => getText('article')).toThrow('Unable to get')
+
+      const bridge = root.getComponent(Bridge)
+      expect(bridge).toHaveProperty('rootTag', 'ARTICLE')
+      expect(bridge).not.toHaveProperty('getText')
+      const output = root.get('button')
+      expect(output).toHaveProperty('isDOMResult', true)
+      expect(output).not.toHaveProperty('getText')
+      expect(root.findComponent('aside').exists()).toBe(false)
+      expect(root.find('aside').exists()).toBe(false)
+      expect(setupTexts).toEqual(['outside:0mixed', 'outside:0'])
+
+      const foundAgain = root.findComponent(Counter)
+      expect(foundAgain).not.toBe(child)
+      expect(foundAgain).toHaveProperty('getText', expect.any(Function))
+      expect(setupTexts).toEqual(['outside:0mixed', 'outside:0', 'outside:0'])
+    } finally {
+      vaporPlugins.installedPlugins = originalVaporPlugins
+      vuePlugins.installedPlugins = vdomPlugins
+      DOMWrapper.installedPlugins = domPlugins
+    }
+  })
+
+  test('keeps the mounted app live when a discovered child extension throws', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first'] }
+    })
+    const registry = config.plugins.VaporWrapper
+    const plugins = registry.installedPlugins.slice()
+    const error = new Error('child extension failed')
+    try {
+      registry.install(() => {
+        throw error
+      })
+      expect(() => root.getComponent(Counter)).toThrow(error)
+    } finally {
+      registry.installedPlugins = plugins
+    }
+    expect(root.exists()).toBe(true)
+    await root.setProps({ ids: ['second'] })
+    expect(root.getComponent(Counter).text()).toBe('second:0')
   })
 
   test('resolves component refs on the current wrapper only', async () => {

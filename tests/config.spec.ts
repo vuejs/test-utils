@@ -51,6 +51,34 @@ describe('config', () => {
     }
   })
 
+  it('adds the Vapor registry to config initialized by an older build', async () => {
+    const { VaporWrapper: original, ...plugins } = config.plugins
+    const olderConfig = { ...config, plugins }
+    const key = Symbol.for('@vue/test-utils:config:v2')
+    const shared = globalThis as Record<symbol, unknown>
+
+    try {
+      shared[key] = olderConfig
+      // Different module URLs force evaluation even in Vitest's browser mode.
+      const { config: upgraded }: typeof import('../src/config') =
+        // @ts-expect-error Vite resolves this query-qualified module URL.
+        await import('../src/config?older-config')
+      expect(upgraded).toBe(olderConfig)
+      expect(upgraded.plugins.VueWrapper).toBe(plugins.VueWrapper)
+      const registry = upgraded.plugins.VaporWrapper
+      expect(registry).not.toBe(original)
+      registry.install(() => ({ marker: true }))
+
+      const { config: reloaded }: typeof import('../src/config') =
+        // @ts-expect-error Vite resolves this query-qualified module URL.
+        await import('../src/config?reloaded-config')
+      expect(reloaded.plugins.VaporWrapper).toBe(registry)
+      expect(reloaded.plugins.VaporWrapper.installedPlugins).toHaveLength(1)
+    } finally {
+      shared[key] = config
+    }
+  })
+
   describe('config merger', () => {
     it('should merge the configs in the correct order', () => {
       config.global.config.globalProperties = {
