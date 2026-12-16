@@ -365,7 +365,9 @@ You can configure all the `global` options on both a per test basis and also for
 
 #### global.components
 
-Registers components globally to the mounted component.
+Registers components globally for the mounted application.
+
+When you pass a component options object to `mount`, entries in `global.components` take precedence over entries with the same key in the object’s `components` option. Descendants still prefer their own local registrations.
 
 **Signature:**
 
@@ -383,16 +385,6 @@ components?: Record<string, Component | object>
     <global-component />
   </div>
 </template>
-
-<script>
-import GlobalComponent from '@/components/GlobalComponent'
-
-export default {
-  components: {
-    GlobalComponent
-  }
-}
-</script>
 ```
 
 `GlobalComponent.vue`:
