@@ -140,9 +140,13 @@ const emitter = mount(EventRoot, { experimentalVapor: true })
 expectType<[number, string][] | undefined>(emitter.emitted('change'))
 expectType<[][] | undefined>(emitter.emitted('ready'))
 expectType<unknown[][] | undefined>(emitter.emitted('undeclared'))
-expectType<never>(emitter.emit('change', 1, 'label'))
+expectType<Promise<void>>(emitter.emit('change', 1, 'label'))
+expectType<Promise<void>>(emitter.emit('ready'))
+expectType<Promise<void>>(emitter.emit('undeclared', 1, { label: 'test' }))
 // @ts-expect-error Declared events retain their payload types.
 emitter.emit('change', 'label', 1)
+// @ts-expect-error A required payload argument cannot be omitted.
+emitter.emit('change', 1)
 
 // Shape of a compiled <script setup vapor> component with defineExpose().
 declare const ScriptSetup: (
@@ -208,6 +212,9 @@ expectType<string>(publicChild.props('label'))
 const vaporChild = wrapper.getComponent(NativeCounter)
 expectType<typeof vaporChild.setProps>(async () => {})
 expectType<typeof vaporChild.unmount>(() => {})
+expectType<Promise<void>>(vaporChild.emit('change', 1))
+// @ts-expect-error Native Vapor child emits retain their payload types.
+vaporChild.emit('change', 'wrong')
 expectType<{ label: string }>(vaporChild.props())
 expectType<string>(vaporChild.props('label'))
 // @ts-expect-error The keyed getter infers the declared label type.
