@@ -628,17 +628,6 @@ describe('Vapor native mount', () => {
   })
 
   describe('unsupported wrapper methods', () => {
-    test('rejects programmatic emits', () => {
-      const wrapper = mount(Greeting, {
-        experimentalVapor: true,
-        props: { name: 'Ada' }
-      })
-
-      expect(() => wrapper.emit('change')).toThrow(
-        'emit is not supported for Vapor'
-      )
-    })
-
     test('rejects ref selectors for findAllComponents', () => {
       const wrapper = mount(ExposedCounter, { experimentalVapor: true })
 

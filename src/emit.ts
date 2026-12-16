@@ -41,6 +41,7 @@ export type ObservedVaporInstance = VaporInstance & {
   appContext: { app: App }
   props: Record<string, unknown>
   attrs: Record<string, unknown>
+  emit: (eventName: string, ...args: unknown[]) => void
   exposed: Record<string, unknown> | null
   exposeProxy: object | null
   refs: Record<string, unknown>

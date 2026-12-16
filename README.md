@@ -55,8 +55,8 @@ require a Vue development build or a production build with DevTools enabled.
 Without DevTools support, Vue does not expose the root instance and prop reads
 throw.
 
-On Vapor wrappers, `emit()` and wrapper-level `setValue()` throw. Use a DOM
-wrapper to set form values.
+On Vapor wrappers, wrapper-level `setValue()` throws. Use a DOM wrapper to set
+form values.
 
 Native Vapor mounts do not accept `mount({ data })`. On Vapor wrappers,
 `setData()` is marked deprecated and always throws.
@@ -85,6 +85,12 @@ declared in the root component's `emits` are recorded only as component emits.
 It requires Vue's development build or a production bundler build with
 `__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
 `emitted()` throws.
+
+Use `await wrapper.emit(eventName, ...args)` to dispatch a component event from
+the mounted Vapor root or a discovered Vapor child. Vue calls the component's
+listener, `emitted()` records the event on that wrapper, and the promise resolves
+after Vue's next tick. `emit()` throws if Vue does not expose the instance, as in
+a production build without DevTools enabled.
 
 On native Vapor root and child wrappers, component discovery matches descendants
 by exact component definition or by name, for example

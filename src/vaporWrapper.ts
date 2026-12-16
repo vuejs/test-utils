@@ -610,10 +610,23 @@ export class VaporWrapper<
   }) as VueWrapper<unknown, ComponentPublicInstance<Resolved>>['props']
 
   emit<N extends EmittedEventName<Props> | (string & {})>(
-    _eventName: N,
-    ..._args: EmittedArgs<Props, N>
-  ): never {
-    throw new Error('emit is not supported for Vapor')
+    eventName: N,
+    ...args: EmittedArgs<Props, N>
+  ): Promise<void> {
+    return this.#dispatchEvent(eventName, ...args)
+  }
+
+  #dispatchEvent(eventName: string, ...args: unknown[]): Promise<void> {
+    const state = this.state
+    if (state.isRoot && !state.mounted) return nextTick()
+    const instance = state.isRoot ? state.app._instance : state.child
+    if (!isVaporInstance(instance)) {
+      throw new Error(
+        'Vapor emit() requires a Vue development build or a production build with DevTools enabled'
+      )
+    }
+    instance.emit(eventName, ...args)
+    return nextTick()
   }
 
   /** @deprecated Vapor does not support setData(). Use a DOM interaction or an exposed public method instead. */

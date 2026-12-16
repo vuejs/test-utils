@@ -1,13 +1,78 @@
 import { afterEach, assert, describe, expect, test, vi } from 'vitest'
 import { createVaporApp } from 'vue'
-import { enableAutoUnmount, mount } from '../../src'
+import { config, enableAutoUnmount, mount } from '../../src'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import EventRoot from './EventRoot.vue'
+import ProgrammaticEmitParent from './ProgrammaticEmitParent.vue'
 
 describe('Vapor emitted', () => {
   enableAutoUnmount(afterEach)
+
+  test('dispatches and records a programmatic emit from the mounted root', async () => {
+    const onChange = vi.fn<(count: number, label: string) => void>()
+    const wrapper = mount(EventRoot, {
+      experimentalVapor: true,
+      props: { onChange }
+    })
+
+    await wrapper.emit('change', 42, 'programmatic')
+
+    expect(onChange.mock.calls).toEqual([[42, 'programmatic']])
+    expect(wrapper.emitted('change')).toEqual([[42, 'programmatic']])
+  })
+
+  test('resolves without emitting after the root is unmounted', async () => {
+    const onChange = vi.fn<(count: number, label: string) => void>()
+    const wrapper = mount(EventRoot, {
+      experimentalVapor: true,
+      props: { onChange }
+    })
+    wrapper.unmount()
+
+    await expect(wrapper.emit('change', 42, 'removed')).resolves.toBeUndefined()
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(wrapper.emitted('change')).toBeUndefined()
+  })
+
+  test('emits through Vue even when a plugin supplies a dispatchEvent method', async () => {
+    const registry = config.plugins.VaporWrapper
+    const plugins = registry.installedPlugins.slice()
+    const dispatchEvent = vi.fn<() => void>()
+    const onChange = vi.fn<(count: number, label: string) => void>()
+    try {
+      registry.install(() => ({ dispatchEvent }))
+      const wrapper = mount(EventRoot, {
+        experimentalVapor: true,
+        props: { onChange }
+      })
+
+      await wrapper.emit('change', 42, 'programmatic')
+
+      expect(onChange.mock.calls).toEqual([[42, 'programmatic']])
+      expect(wrapper.emitted('change')).toEqual([[42, 'programmatic']])
+      expect(dispatchEvent).not.toHaveBeenCalled()
+    } finally {
+      registry.installedPlugins = plugins
+    }
+  })
+
+  test('dispatches from the selected child and waits for its parent to render', async () => {
+    const root = mount(ProgrammaticEmitParent, { experimentalVapor: true })
+    const [first, second] = root.findAllComponents(Counter)
+    assert(first && second, 'Expected to find both Vapor children')
+
+    const update = second.emit('change', 42)
+    expect(root.get('output').text()).toBe('none')
+    await update
+
+    expect(root.get('output').text()).toBe('second:42')
+    expect(second.emitted('change')).toEqual([[42]])
+    expect(first.emitted('change')).toBeUndefined()
+    expect(root.emitted('change')).toBeUndefined()
+  })
 
   test('records root component emits but not native events on a multi-root mount', async () => {
     const wrapper = mount(EventRoot, { experimentalVapor: true })
