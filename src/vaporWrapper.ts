@@ -42,6 +42,7 @@ import type { ResolvedProps, VueWrapper } from './vueWrapper'
 import { createVdomChildWrapper, createVueWrapper } from './wrapperFactory'
 
 type VaporProps<Props> = ResolvedProps<ComponentPublicInstance<Props>>
+type VaporEventProps<Props> = ComponentPublicInstance<Props>['$props']
 
 // Some component types describe the whole instance, not just its exposed bindings.
 export type VaporExposed<C> =
@@ -609,9 +610,11 @@ export class VaporWrapper<
     return selector === undefined ? props : props[selector]
   }) as VueWrapper<unknown, ComponentPublicInstance<Resolved>>['props']
 
-  emit<N extends EmittedEventName<Props> | (string & {})>(
+  // Normalize listener props like VueWrapper so a union of wrappers keeps
+  // the same rest tuple rather than combining two distinct signatures.
+  emit<N extends EmittedEventName<VaporEventProps<Props>> | (string & {})>(
     eventName: N,
-    ...args: EmittedArgs<Props, N>
+    ...args: EmittedArgs<VaporEventProps<Props>, N>
   ): Promise<void> {
     return this.#dispatchEvent(eventName, ...args)
   }

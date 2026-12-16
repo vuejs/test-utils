@@ -148,6 +148,13 @@ emitter.emit('change', 'label', 1)
 // @ts-expect-error A required payload argument cannot be omitted.
 emitter.emit('change', 1)
 
+const discoveredEmitter = wrapper.getComponent(EventRoot)
+expectType<Promise<void>>(discoveredEmitter.emit('change', 42, 'label'))
+// @ts-expect-error A required payload argument cannot be omitted.
+discoveredEmitter.emit('change', 42)
+// @ts-expect-error The second payload argument must be a string.
+discoveredEmitter.emit('change', 42, 43)
+
 // Shape of a compiled <script setup vapor> component with defineExpose().
 declare const ScriptSetup: (
   props: { label: string },
