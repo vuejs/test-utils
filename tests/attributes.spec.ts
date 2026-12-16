@@ -94,4 +94,17 @@ describe('attributes', () => {
     })
     expect(use.attributes('xlink:href')).toEqual('#icon')
   })
+
+  it('uses the last value for attributes with the same qualified name', async () => {
+    const wrapper = mount({
+      props: ['icon'],
+      template: '<svg><use :xlink:href="icon" /></svg>'
+    })
+    const use = wrapper.get('use')
+    use.element.setAttribute('xlink:href', '#fallback')
+    await wrapper.setProps({ icon: '#updated' })
+
+    expect(use.attributes()['xlink:href']).toBe('#updated')
+    expect(use.attributes('xlink:href')).toBe('#updated')
+  })
 })

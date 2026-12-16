@@ -306,12 +306,13 @@ export default abstract class BaseWrapper<
       ? Array.from(this.element.attributes)
       : []
     // Keep the namespace prefix (e.g. `xlink:href`) for both lookups and maps.
-    if (key !== undefined) {
-      return attributes.find(attribute => attribute.name === key)?.value
-    }
-    return Object.fromEntries(
+    const attributeMap = Object.fromEntries(
       attributes.map(({ name, value }) => [name, value])
     )
+    if (key === undefined) return attributeMap
+    return Object.prototype.hasOwnProperty.call(attributeMap, key)
+      ? attributeMap[key]
+      : undefined
   }
 
   text() {
