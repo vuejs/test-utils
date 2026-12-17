@@ -69,8 +69,8 @@ function generateModifiers(modifiers: KeyName[], isOnClick: boolean) {
 }
 
 function getEventProperties(eventParams: EventParams) {
-  const { modifiers, options = {} } = eventParams
-  let { eventType } = eventParams
+  const { modifiers } = eventParams
+  let { eventType, options = {} } = eventParams
 
   const isOnClick = eventType === 'click'
 
@@ -83,11 +83,11 @@ function getEventProperties(eventParams: EventParams) {
     // if it's a right click, it should fire a `contextmenu` event
     if (systemModifiers.includes('right')) {
       eventType = 'contextmenu'
-      options.button = 2
+      options = { ...options, button: 2 }
       // if its a middle click, fire a `mouseup` event
     } else if (systemModifiers.includes('middle')) {
       eventType = 'mouseup'
-      options.button = 1
+      options = { ...options, button: 1 }
     }
   }
 
