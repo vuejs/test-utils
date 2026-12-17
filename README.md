@@ -55,8 +55,12 @@ require a Vue development build or a production build with DevTools enabled.
 Without DevTools support, Vue does not expose the root instance and prop reads
 throw.
 
-On Vapor wrappers, wrapper-level `setValue()` throws. Use a DOM wrapper to set
-form values.
+On a mounted Vapor root or discovered Vapor child, `await wrapper.setValue(value)`
+emits `update:modelValue` and waits for Vue to update. Pass the model prop name
+for a named model, for example `await picker.setValue(23, 'day')` emits
+`update:day`. This uses the same DevTools requirement as `emit()` and works
+even if the component renders no input. To interact with a native form control,
+call `setValue()` on its DOM wrapper instead.
 
 Native Vapor mounts do not accept `mount({ data })`. On Vapor wrappers,
 `setData()` is marked deprecated and always throws.
