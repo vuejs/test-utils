@@ -734,7 +734,7 @@ describe('Vapor component discovery', () => {
     })
 
     const outlet = root.getComponent(DiscoveryOutlet)
-    expect(outlet).not.toBeInstanceOf(VueWrapper)
+    assert(!(outlet instanceof VueWrapper))
     const instances = root.findAllComponents(TemplateOnly)
     expect(instances).toHaveLength(2)
     const slotted = outlet.getComponent(TemplateOnly).element
