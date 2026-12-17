@@ -302,18 +302,17 @@ export default abstract class BaseWrapper<
   attributes(): { [key: string]: string }
   attributes(key: string): string | undefined
   attributes(key?: string): { [key: string]: string } | string | undefined {
-    const attributeMap: Record<string, string> = {}
-    if (isElement(this.element)) {
-      const attributes = Array.from(this.element.attributes)
-      for (const attribute of attributes) {
-        // `name` keeps the namespace prefix (e.g. `xlink:href`), `localName`
-        // drops it, which loses the attribute or lets a same-named plain
-        // attribute overwrite it
-        attributeMap[attribute.name] = attribute.value
-      }
-    }
-
-    return key ? attributeMap[key] : attributeMap
+    const attributes = isElement(this.element)
+      ? Array.from(this.element.attributes)
+      : []
+    // Keep the namespace prefix (e.g. `xlink:href`) for both lookups and maps.
+    const attributeMap = Object.fromEntries(
+      attributes.map(({ name, value }) => [name, value])
+    )
+    if (key === undefined) return attributeMap
+    return Object.prototype.hasOwnProperty.call(attributeMap, key)
+      ? attributeMap[key]
+      : undefined
   }
 
   text() {
