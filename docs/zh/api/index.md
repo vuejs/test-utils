@@ -363,7 +363,9 @@ type GlobalMountOptions = {
 
 #### global.components
 
-将组件全局注册到挂载的组件中。
+为挂载的应用全局注册组件。
+
+将组件选项对象传给 `mount` 时，如果 `global.components` 和该对象的 `components` 选项中有相同的键，则优先使用 `global.components` 中注册的组件。后代组件仍优先使用各自局部注册的组件。
 
 **签名：**
 
@@ -381,16 +383,6 @@ components?: Record<string, Component | object>
     <global-component />
   </div>
 </template>
-
-<script>
-import GlobalComponent from '@/components/GlobalComponent'
-
-export default {
-  components: {
-    GlobalComponent
-  }
-}
-</script>
 ```
 
 `GlobalComponent.vue`:
