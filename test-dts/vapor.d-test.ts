@@ -228,12 +228,15 @@ expectType<string>(vaporChild.props('label'))
 expectType<number>(vaporChild.props('label'))
 expectType<number>(vaporChild.getComponent(NativeCounter).vm.count)
 expectType<string>(vaporChild.findComponent(Component).props('label'))
-expectType<VueWrapper<InstanceType<typeof Component>>[]>(
-  vaporChild.findAllComponents(Component)
-)
-expectType<VueWrapper<InstanceType<typeof Component>>>(
-  wrapper.findComponent(Component)
-)
+
+// An unbranded DefineComponent can also come from a template-only Vapor SFC.
+for (const child of vaporChild.findAllComponents(Component)) {
+  if (child instanceof VueWrapper) {
+    expectType<InstanceType<typeof Component>>(child.vm)
+  } else {
+    expectType<number>(child.getComponent(NativeCounter).vm.count)
+  }
+}
 expectType<string>(wrapper.getComponent(Component).props('label'))
 
 expectType<DOMWrapper<Node>>(wrapper.find({ ref: 'button' }))

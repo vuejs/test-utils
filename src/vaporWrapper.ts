@@ -143,9 +143,11 @@ type OptionsMatch<C> = C extends VdomOptions
     ? AnyMatch<C>
     : StatefulMatch<C>
 
-type ConstructorMatch<C, Instance> = Instance extends ComponentPublicInstance
-  ? VueWrapper<Instance>
-  : VaporMatch<C>
+// vue-tsc can emit the same DefineComponent constructor for a template-only
+// Vapor SFC as for a VDOM component. Keep the public instance on the VDOM arm.
+type ConstructorMatch<C, Instance> =
+  | VaporMatch<C>
+  | (Instance extends ComponentPublicInstance ? VueWrapper<Instance> : never)
 
 // An explicit Vapor marker takes precedence over the selector's type shape.
 type DiscoveryWrapper<C> = C extends string
