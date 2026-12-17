@@ -73,7 +73,7 @@
     "jsdom": "31.3.0",
     "jsdom-global": "3.0.2",
     "lint-staged": "17.7.0",
-    "oxfmt": "0.82.0",
+    "oxfmt": "0.83.0",
     "oxlint": "1.97.0",
     "pkg-pr-new": "0.0.95",
     "playwright": "1.66.0",
