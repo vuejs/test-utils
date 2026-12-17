@@ -98,11 +98,14 @@ Dans ce scénario, l'élément n'est pas visible, mais toujours rendu dans le DO
 
 Lorsque vous utilisez `v-show`, vous pouvez vérifier la visibilité d'un élément en utilisant la méthode `isVisible()`. Cette méthode vérifie si&nbsp;:
 
-- un élément ou l'un de ses ancêtres a un style `display: none`, `visibility: hidden` ou `opacity: 0`.
+- un élément ou l'un de ses ancêtres a un style `display: none` ou `opacity: 0`.
+- la valeur calculée de la propriété `visibility` de l'élément est `hidden` ou `collapse`.
 - un élément ou l'un de ses ancêtres se trouve à l'intérieur d'un élément `<details>` réduit.
 - un élément ou l'un de ses ancêtres a l'attribut `hidden`.
 
 Si l'un de ces critères est rempli, `isVisible()` retournera `false`.
+
+Un élément enfant peut remplacer la valeur `visibility: hidden` héritée d'un ancêtre en définissant `visibility: visible`. Il reste toutefois invisible si l'un de ses ancêtres a un style `display: none` ou `opacity: 0`.
 
 ::: warning
 `isVisible()` ne fonctionne correctement que si le wrapper est attaché au DOM via la `attachTo`. Ceci est d'autant plus important lors de l'utilisation de **happy-dom** comme environnement de test. Sans `attachTo`, la visibilité dirigée par le CSS (tel que `v-show`) peut ne pas être détectée correctement. Pour plus de détails, consulter la [documentation d'API de `isVisible()`](https://test-utils.vuejs.org/api/#isVisible).

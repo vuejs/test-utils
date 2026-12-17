@@ -99,11 +99,14 @@ In this scenario, the element is not visible but always rendered. `get()` or `fi
 
 `isVisible()` gives the capacity to check for hidden elements. In particular `isVisible()` will check if:
 
-- an element or its ancestors have `display: none`, `visibility: hidden`, `opacity :0` style
+- an element or any of its ancestors has `display: none` or `opacity: 0`
+- the element's computed `visibility` is `hidden` or `collapse`
 - an element or its ancestors are located inside collapsed `<details>` tag
 - an element or its ancestors have the `hidden` attribute
 
 For any of these cases, `isVisible()` returns `false`.
+
+A child can override an ancestor's `visibility: hidden` by setting `visibility: visible`. This does not override `display: none` or `opacity: 0` on an ancestor.
 
 ::: warning
 `isVisible()` only works correctly if the wrapper is attached to the DOM via `attachTo`. This is especially relevant when using **happy-dom** as your test environment. Without `attachTo`, CSS-driven visibility (such as `v-show`) may not be detected properly. See the [API docs for `isVisible()`](https://test-utils.vuejs.org/api/#isVisible) for a full example.

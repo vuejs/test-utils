@@ -45,6 +45,39 @@ describe('isVisible', () => {
     expect(wrapper.find('span').isVisible()).toBe(false)
   })
 
+  it('allows descendants to override inherited visibility', () => {
+    const wrapper = mount(
+      {
+        template: `
+          <div style="visibility: hidden">
+            <span>Inherited</span>
+            <button style="visibility: visible"><b>Visible</b></button>
+          </div>
+        `
+      },
+      { attachTo: document.body }
+    )
+
+    expect(wrapper.isVisible()).toBe(false)
+    expect(wrapper.get('span').isVisible()).toBe(false)
+    expect(wrapper.get('button').isVisible()).toBe(true)
+    expect(wrapper.get('b').isVisible()).toBe(true)
+  })
+
+  it.each(['display: none', 'opacity: 0'])(
+    'keeps a visible child hidden under an ancestor with %s',
+    style => {
+      const wrapper = mount(
+        {
+          template: `<div style="${style}"><span style="visibility: visible" /></div>`
+        },
+        { attachTo: document.body }
+      )
+
+      expect(wrapper.get('span').isVisible()).toBe(false)
+    }
+  )
+
   it('element becomes hidden reactively', async () => {
     const Comp = {
       template: `<button @click="show = false" /><span v-show="show" />`,
