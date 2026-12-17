@@ -843,9 +843,6 @@ describe('Vapor component discovery', () => {
     expect(() => child.setData({ count: 2 })).toThrow(
       'setData is not supported for Vapor'
     )
-    expect(() => child.setValue(2, 'count')).toThrow(
-      'Use a DOM wrapper to setValue'
-    )
     expect(child.vm.count).toBe(0)
   })
 

@@ -15,6 +15,8 @@ import Directed from './Directed.vue'
 import ExposedCounter from './ExposedCounter.vue'
 import Greeting from './Greeting.vue'
 import InjectedMessage from './InjectedMessage.vue'
+import ModelPicker from './ModelPicker.vue'
+import ModelPickerParent from './ModelPickerParent.vue'
 import Teleported from './Teleported.vue'
 import Unexposed from './Unexposed.vue'
 
@@ -627,6 +629,55 @@ describe('Vapor native mount', () => {
     )
   })
 
+  describe('component setValue', () => {
+    test('emits default and named model updates from the mounted root', async () => {
+      const onModelUpdate = vi.fn<(value: string) => void>()
+      const onDayUpdate = vi.fn<(value: number) => void>()
+      const wrapper = mount(ModelPicker, {
+        experimentalVapor: true,
+        props: {
+          modelValue: 'initial',
+          day: 1,
+          'onUpdate:modelValue': onModelUpdate,
+          'onUpdate:day': onDayUpdate
+        }
+      })
+
+      const update = wrapper.setValue('selected')
+      expectTypeOf(update).toEqualTypeOf<Promise<void>>()
+      expect(update).toBeInstanceOf(Promise)
+      await update
+      expect(onModelUpdate.mock.calls).toEqual([['selected']])
+      expect(onDayUpdate).not.toHaveBeenCalled()
+
+      await wrapper.setValue(23, 'day')
+      expect(onDayUpdate.mock.calls).toEqual([[23]])
+      expect(onModelUpdate.mock.calls).toEqual([['selected']])
+    })
+
+    test('updates both models in the parent of a discovered child without a DOM input', async () => {
+      const onModelUpdate = vi.fn<(value: string) => void>()
+      const onDayUpdate = vi.fn<(value: number) => void>()
+      const parent = mount(ModelPickerParent, {
+        experimentalVapor: true,
+        props: { onModelUpdate, onDayUpdate }
+      })
+      const picker = parent.getComponent(ModelPicker)
+      const output = parent.get('output')
+      expect(output.text()).toBe('initial:1')
+
+      await picker.setValue('selected')
+      expect(output.text()).toBe('selected:1')
+      expect(onModelUpdate.mock.calls).toEqual([['selected']])
+      expect(onDayUpdate).not.toHaveBeenCalled()
+
+      await picker.setValue(23, 'day')
+      expect(output.text()).toBe('selected:23')
+      expect(onDayUpdate.mock.calls).toEqual([[23]])
+      expect(onModelUpdate.mock.calls).toEqual([['selected']])
+    })
+  })
+
   describe('unsupported wrapper methods', () => {
     test('rejects ref selectors for findAllComponents', () => {
       const wrapper = mount(ExposedCounter, { experimentalVapor: true })
@@ -658,15 +709,6 @@ describe('Vapor native mount', () => {
       // Exposing count on vm does not make it Options API data.
       expect(() => wrapper.setData({ count: 5 })).toThrow(
         'setData is not supported for Vapor'
-      )
-    })
-
-    test('directs setValue callers to a DOM wrapper', () => {
-      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
-
-      // The component wrapper itself is not a form control.
-      expect(() => wrapper.setValue('new')).toThrow(
-        'Use a DOM wrapper to setValue'
       )
     })
   })

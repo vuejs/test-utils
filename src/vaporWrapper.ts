@@ -590,9 +590,8 @@ export class VaporWrapper<
     return this.exists() ? this.discoveryScope?.refs : undefined
   }
 
-  // Form interactions belong to the DOM wrapper for the actual input.
-  setValue(_value?: unknown, _prop?: string): never {
-    throw new Error('Use a DOM wrapper to setValue on a Vapor component')
+  setValue(value: unknown, prop?: string): Promise<void> {
+    return this.#dispatchEvent(`update:${prop || 'modelValue'}`, value)
   }
 
   // Reuse the signature so either renderer can be read without narrowing.
@@ -625,7 +624,7 @@ export class VaporWrapper<
     const instance = state.isRoot ? state.app._instance : state.child
     if (!isVaporInstance(instance)) {
       throw new Error(
-        'Vapor emit() requires a Vue development build or a production build with DevTools enabled'
+        'Vapor emit() and setValue() require a Vue development build or a production build with DevTools enabled'
       )
     }
     instance.emit(eventName, ...args)
