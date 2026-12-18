@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { type App, nextTick, ref, watchEffect } from 'vue'
-import {
-  config,
-  enableAutoUnmount,
-  mount,
-  renderToString,
-  shallowMount
-} from '../../src'
+import { config, enableAutoUnmount, mount, renderToString } from '../../src'
 import Async from './Async.vue'
 import CardHarness from './CardHarness.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
@@ -579,13 +573,6 @@ describe('Vapor native mount', () => {
       )
     })
 
-    test('rejects shallow mounting a Vapor root', () => {
-      expect(() =>
-        // @ts-expect-error Opting in to Vapor does not enable shallow mounting.
-        shallowMount(ExposedCounter, { experimentalVapor: true })
-      ).toThrow('does not support: shallow')
-    })
-
     test('rejects rendering a Vapor root to a string', () => {
       expect(() =>
         // @ts-expect-error The Vapor opt-in is for DOM mounting, not SSR.
@@ -606,7 +593,6 @@ describe('Vapor native mount', () => {
     })
 
     test.each([
-      { option: 'stubs', global: { stubs: { Child: true } } },
       { option: 'mocks', global: { mocks: { $t: () => 'translated' } } },
       { option: 'mixins', global: { mixins: [{}] } },
       {
@@ -627,6 +613,15 @@ describe('Vapor native mount', () => {
         ).toThrow(`Vapor mounting does not support: global.${option}`)
       }
     )
+
+    test('rejects directive stubs in native Vapor mounts', () => {
+      expect(() =>
+        mount(ExposedCounter, {
+          experimentalVapor: true,
+          global: { stubs: { vFocus: true } }
+        })
+      ).toThrow('does not support: global.stubs (directives)')
+    })
   })
 
   describe('component setValue', () => {

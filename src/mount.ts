@@ -1,4 +1,5 @@
 import type {
+  Component,
   ComponentPublicInstance,
   DefineComponent,
   DirectiveModifiers,
@@ -60,7 +61,7 @@ type VaporMountingOptions<P> = Pick<
 > & {
   data?: never
   experimentalVapor: true
-  shallow?: false
+  shallow?: boolean
   slots?: never
   global?: Pick<
     GlobalMountOptions,
@@ -69,6 +70,7 @@ type VaporMountingOptions<P> = Pick<
     directives?: Record<string, VaporDirective>
     mixins?: never
     mocks?: never
+    stubs?: Record<string, Component | boolean> | string[]
   }
 }
 
@@ -235,10 +237,17 @@ export function mount(
 export function shallowMount<
   T,
   C = MountComponent<T>,
-  P extends ComponentProps<C> = ComponentProps<C>
+  P extends ComponentProps<C> = ComponentProps<C>,
+  V extends boolean = false
 >(
   component: T,
-  options?: ComponentMountingOptions<C, P> & { props?: P | null }
+  options?: (false extends V
+    ? ComponentMountingOptions<C, P>
+    : VaporMountingOptions<P>) & { experimentalVapor?: V; props?: P | null }
 ) {
-  return mount<T, C, P>(component, { ...options, shallow: true })
+  // Spreading a conditional type loses the branch, but both allow `shallow`.
+  return mount<T, C, P, V>(component, {
+    ...options,
+    shallow: true
+  } as NonNullable<typeof options>)
 }

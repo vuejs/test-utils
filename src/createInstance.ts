@@ -49,6 +49,7 @@ import {
 import type { CreateStubComponentsTransformerConfig } from './vnodeTransformers/stubComponentsTransformer'
 import { createStubComponentsTransformer } from './vnodeTransformers/stubComponentsTransformer'
 import { createStubDirectivesTransformer } from './vnodeTransformers/stubDirectivesTransformer'
+import { installVaporStubs } from './vnodeTransformers/vaporComponentTransform'
 
 const MOUNT_OPTIONS: ReadonlyArray<
   keyof MountingOptions<any> | 'experimentalVapor'
@@ -109,7 +110,6 @@ function validateVaporMountOptions(
           'shallow'
         ].includes(key)
     ),
-    options.shallow && 'shallow',
     mountGlobal.mixins?.length && 'global.mixins',
     Object.keys(mountGlobal.mocks ?? {}).length && 'global.mocks',
     mountGlobal.renderStubDefaultSlot && 'global.renderStubDefaultSlot',
@@ -118,8 +118,8 @@ function validateVaporMountOptions(
       directive => typeof directive !== 'function'
     ) && 'global.directives',
     mountGlobal.stubs &&
-      Object.values(mountGlobal.stubs).some(Boolean) &&
-      'global.stubs'
+      Object.keys(getDirectivesFromStubs(mountGlobal.stubs)).length > 0 &&
+      'global.stubs (directives)'
   ].filter(Boolean)
   if (unsupported.length) {
     throw new Error(
@@ -190,11 +190,41 @@ function createVaporInstance(
     )
   warnIgnoredVaporGlobalDefaults()
 
+  // VDOM-only defaults (including its automatic transition stubs) do not
+  // spill over into an explicitly native mount.
+  const stubs = getComponentsFromStubs(options.global?.stubs ?? {})
+  const usesStubs = options.shallow || Object.values(stubs).some(Boolean)
+
   const props = createMountProps(options)
   // As in a compiled v-bind="props", one dynamic source tracks both new keys
   // and existing values, without treating listener props as getters.
   const app = createVaporApp(originalComponent, { $: [() => props] })
   const global = mergeGlobalProperties(options.global)
+  if (usesStubs) {
+    const stubOptions = {
+      rootComponents: {},
+      stubs,
+      shallow: options.shallow,
+      renderStubDefaultSlot: false
+    }
+    if (!installVaporStubs(app, stubOptions)) {
+      throw new Error(
+        'Vapor stubs and shallow mounting require a Vue development build with Vapor stubbing support'
+      )
+    }
+    // The hook only owns native Vapor edges. VDOM descendants still create
+    // VNodes, including when they render a Vapor child via interop.
+    installVNodeTransformer(
+      app,
+      createVNodeTransformer({
+        transformers: [
+          createStubComponentsTransformer({ ...stubOptions, stubApp: app })
+        ],
+        vaporApp: app
+      }),
+      false
+    )
+  }
   configureApp(app, { ...global, mixins: [], stubs: {} })
   return { app, props, componentRef: null }
 }
@@ -410,6 +440,25 @@ export function createInstance(
 
   configureApp(app, global)
 
+  const stubOptions = {
+    rootComponents,
+    stubs: getComponentsFromStubs(global.stubs),
+    shallow: options?.shallow,
+    renderStubDefaultSlot: global.renderStubDefaultSlot
+  }
+  const vaporStubs = { ...stubOptions.stubs }
+  if (!stubOptions.shallow) {
+    // Automatic VDOM transition stubs should not affect native Vapor children.
+    const explicitStubs = getComponentsFromStubs(options?.global?.stubs ?? {})
+    for (const key of ['transition', 'transition-group']) {
+      if (vaporStubs[key] === true && !(key in explicitStubs)) {
+        delete vaporStubs[key]
+      }
+    }
+  }
+  if (stubOptions.shallow || Object.values(vaporStubs).some(Boolean)) {
+    installVaporStubs(app, { ...stubOptions, stubs: vaporStubs })
+  }
   // stubs
   // even if we are using `mount`, we will still
   // stub out Transition and Transition Group by default.
@@ -417,12 +466,7 @@ export function createInstance(
     app,
     createVNodeTransformer({
       transformers: [
-        createStubComponentsTransformer({
-          rootComponents,
-          stubs: getComponentsFromStubs(global.stubs),
-          shallow: options?.shallow,
-          renderStubDefaultSlot: global.renderStubDefaultSlot
-        }),
+        createStubComponentsTransformer(stubOptions),
         createStubDirectivesTransformer({
           directives: getDirectivesFromStubs(global.stubs)
         })

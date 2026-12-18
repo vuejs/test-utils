@@ -1,4 +1,4 @@
-import type { Component } from 'vue'
+import type { App, Component } from 'vue'
 
 // Stubbing occurs when in vnode transformer we're swapping
 // component vnode type due to stubbing either component
@@ -14,19 +14,30 @@ import type { Component } from 'vue'
 // same stub, so we're safe and do not need to pass these stubs
 // for each mount operation
 const stubs: WeakMap<Component, Component> = new WeakMap()
+// Native wrapper discovery only considers replacements made for its own app.
+const appStubs = new WeakMap<App, WeakMap<Component, Component>>()
+// Only generated Vapor stubs resolve their loaders for definition lookup.
+export const resolvedVaporStubs = new WeakMap<Component, Component>()
 
-export function registerStub({
-  source,
-  stub
-}: {
-  source: Component
-  stub: Component
-}) {
-  stubs.set(stub, source)
+export function registerStub(
+  { source, stub }: { source: Component; stub: Component },
+  app?: App
+) {
+  if (!app) {
+    stubs.set(stub, source)
+    return
+  }
+  let replacements = appStubs.get(app)
+  if (!replacements) {
+    replacements = new WeakMap()
+    appStubs.set(app, replacements)
+  }
+  replacements.set(stub, source)
 }
 
 export function getOriginalComponentFromStub(
-  stub: Component
+  stub: Component,
+  app?: App
 ): Component | undefined {
-  return stubs.get(stub)
+  return (app ? appStubs.get(app) : stubs)?.get(stub)
 }

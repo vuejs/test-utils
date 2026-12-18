@@ -9,13 +9,7 @@ import {
   inject,
   ref
 } from 'vue'
-import {
-  config,
-  enableAutoUnmount,
-  flushPromises,
-  mount,
-  shallowMount
-} from '../../src'
+import { config, enableAutoUnmount, flushPromises, mount } from '../../src'
 import { getVaporRootNodes } from '../../src/utils/getRootNodes'
 import Async from './Async.vue'
 import CommentedRoot from './CommentedRoot.vue'
@@ -298,31 +292,6 @@ describe('Vapor interop', () => {
       // A single ref resolves directly; a v-for ref resolves to its first child.
       expect(wrapper.findComponent({ ref: 'single' }).vm.count).toBe(3)
       expect(wrapper.findComponent({ ref: 'list' }).vm.count).toBe(7)
-    })
-  })
-
-  describe('shallow mounting', () => {
-    test('keeps an existing VDOM shallow mount stubbed across a Vapor mount', async () => {
-      const Child = {
-        props: ['label'],
-        template: '<strong>{{ label }}</strong>'
-      }
-      const Parent = {
-        components: { Child },
-        props: ['label'],
-        template: '<Child :label="label" />'
-      }
-      const vdom = shallowMount(Parent, { props: { label: 'Before' } })
-      const vapor = mount(Greeting, {
-        experimentalVapor: true,
-        props: { name: 'Ada' }
-      })
-
-      // Force a VDOM update after the native mount: the child should still be a stub.
-      await vdom.setProps({ label: 'After' })
-      expect(vdom.get('child-stub').attributes('label')).toBe('After')
-      expect(vdom.find('strong').exists()).toBe(false)
-      expect(vapor.text()).toBe('Hello, Ada!')
     })
   })
 

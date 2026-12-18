@@ -44,10 +44,11 @@ const dispatchVNodeTransformer: VNodeArgsTransformerFn = (args, instance) => {
 
 export const installVNodeTransformer = (
   app: App,
-  transformer: VNodeArgsTransformerFn
+  transformer: VNodeArgsTransformerFn,
+  useAsFallback = true
 ): void => {
   appTransformers.set(app, transformer)
-  lastTransformer = transformer
+  if (useAsFallback) lastTransformer = transformer
   transformVNodeArgs(dispatchVNodeTransformer)
 }
 
@@ -71,9 +72,11 @@ export const isRootComponent = (
   )
 
 export const createVNodeTransformer = ({
-  transformers
+  transformers,
+  vaporApp
 }: {
   transformers: VTUVNodeTypeTransformer[]
+  vaporApp?: App
 }): VNodeArgsTransformerFn => {
   // Transformed types, keyed by the instance that rendered them. The same
   // component can be stubbed differently in each parent, as its name depends on
@@ -126,7 +129,8 @@ export const createVNodeTransformer = ({
     }
 
     if (originalType !== transformedType) {
-      registerStub({ source: originalType, stub: transformedType })
+      const replacement = { source: originalType, stub: transformedType }
+      registerStub(replacement, vaporApp)
       // https://github.com/vuejs/test-utils/issues/1829 & https://github.com/vuejs/test-utils/issues/1888
       // Teleport/KeepAlive should return child nodes as a function
       if (isTeleport(originalType) || isKeepAlive(originalType)) {

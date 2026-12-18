@@ -5,7 +5,8 @@ import {
   type DOMWrapper,
   type VaporWrapper,
   VueWrapper,
-  mount
+  mount,
+  shallowMount
 } from '../src'
 import {
   type Component,
@@ -78,6 +79,13 @@ declare const childConstructorArgs: [Element, never, never]
 // @ts-expect-error The package only exposes the root constructor.
 new PublishedVaporWrapper(...childConstructorArgs)
 
+expectType<VaporWrapper>(
+  shallowMount(Component, {
+    experimentalVapor: true,
+    props: { label: 'test' },
+    global: { stubs: { Child: false } }
+  })
+)
 // Discovery intentionally has renderer-specific results rather than promising
 // VueWrapper for every component. All other public method shapes still match.
 const publicWrapper: Omit<
@@ -454,17 +462,11 @@ mount(Component, {
   // @ts-expect-error Vapor does not support slots passed to mount().
   slots: { default: 'slot' }
 })
-mount(Component, {
-  experimentalVapor: true,
-  props: { label: 'test' },
-  global: {
-    // @ts-expect-error Vapor does not support stubs.
-    stubs: { Child: true }
-  }
-})
-mount(Component, {
-  experimentalVapor: true,
-  props: { label: 'test' },
-  // @ts-expect-error Vapor does not support shallow mounting.
-  shallow: true
-})
+expectType<VaporWrapper>(
+  mount(Component, {
+    experimentalVapor: true,
+    props: { label: 'test' },
+    shallow: true,
+    global: { stubs: { Child: true } }
+  })
+)
