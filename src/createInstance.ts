@@ -37,7 +37,7 @@ import {
 } from './utils'
 import { processSlot } from './utils/compileSlots'
 import { attachEmitListener } from './emit'
-import { registerStub } from './stubs'
+import { registerStub, rendersVapor } from './stubs'
 import {
   isLegacyFunctionalComponent,
   unwrapLegacyVueExtendComponent
@@ -462,15 +462,22 @@ export function createInstance(
   // stubs
   // even if we are using `mount`, we will still
   // stub out Transition and Transition Group by default.
+  // With interop, record stubs for this app alongside its native Vapor
+  // stubs, so lookups never match a stub another mount created.
+  const registryApp = rendersVapor(app) ? app : undefined
+  if (registryApp) {
+    registerStub({ source: originalComponent, stub: component }, registryApp)
+  }
   installVNodeTransformer(
     app,
     createVNodeTransformer({
       transformers: [
-        createStubComponentsTransformer(stubOptions),
+        createStubComponentsTransformer({ ...stubOptions, registryApp }),
         createStubDirectivesTransformer({
           directives: getDirectivesFromStubs(global.stubs)
         })
-      ]
+      ],
+      vaporApp: registryApp
     })
   )
 

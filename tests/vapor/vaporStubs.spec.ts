@@ -448,6 +448,14 @@ describe('Vapor stubs', () => {
 
       expect(wrapper.get('stubbed-child-stub').attributes('name')).toBe('Ada')
       expect(wrapper.find('strong').exists()).toBe(false)
+      // The VDOM wrapper finds the native stub by its original definition,
+      // through the real Vapor parent.
+      const stub = wrapper.getComponent(StubbedChild)
+      expect(stub.element).toBe(wrapper.get('stubbed-child-stub').element)
+      expect(wrapper.findAllComponents(StubbedChild)).toHaveLength(1)
+      expect(
+        wrapper.getComponent(StubParent).getComponent(StubbedChild).element
+      ).toBe(stub.element)
     })
 
     test.each([false, true])(

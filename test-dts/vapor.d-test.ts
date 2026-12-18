@@ -20,7 +20,9 @@ import {
 import Counter from '../tests/vapor/Counter.vue'
 import DiscoveryParent from '../tests/vapor/DiscoveryParent.vue'
 import EventRoot from '../tests/vapor/EventRoot.vue'
+import GenericVaporSfc from './GenericVaporSfc.vue'
 import SlottedGenericSfc from './SlottedGenericSfc.vue'
+import type WrapperLike from '../src/interfaces/wrapperLike'
 
 // No Vue 3.6-only types: published declarations must also work on Vue 3.5.
 declare const Component: DefineComponent<{ label: string }>
@@ -246,6 +248,72 @@ for (const child of vaporChild.findAllComponents(Component)) {
   }
 }
 expectType<string>(wrapper.getComponent(Component).props('label'))
+
+// A VDOM wrapper returns a Vapor wrapper only when the selector identifies
+// the renderer; the runtime matches it by definition through interop.
+expectType<VaporWrapper<{ count: number }, { label: string }>>(
+  vdom.findComponent(NativeCounter)
+)
+// vue-tsc identifies real Vapor SFCs, generic ones by their __vapor marker.
+expectType<VaporWrapper<{ count: number }, { label: string }>>(
+  vdom.findComponent(Counter)
+)
+expectType<number>(vdom.getComponent(Counter).vm.count)
+expectType<string>(vdom.getComponent(Counter).props('label'))
+// @ts-expect-error A real Vapor SFC match has no VDOM instance members.
+expectType<unknown>(vdom.getComponent(Counter).vm.$el)
+expectType<number | undefined>(vdom.findAllComponents(Counter)[0]?.vm.count)
+const genericVapor: VaporWrapper<any, any, any> =
+  vdom.findComponent(GenericVaporSfc)
+void genericVapor
+// @ts-expect-error A generic Vapor SFC is not a VDOM VueWrapper.
+expectType<VueWrapper>(vdom.findComponent(GenericVaporSfc))
+expectType<VueWrapper>(vdom.findComponent(SlottedGenericSfc))
+const interopChild = vdom.getComponent(NativeCounter)
+expectType<number>(interopChild.vm.count)
+expectType<string>(interopChild.props('label'))
+// @ts-expect-error getComponent already guarantees a match.
+interopChild.exists()
+// @ts-expect-error Vapor exposes bindings, not VDOM instance members.
+expectType<unknown>(interopChild.vm.$el)
+expectType<number | undefined>(
+  vdom.findAllComponents(NativeCounter)[0]?.vm.count
+)
+const vdomLike: WrapperLike = vdom
+expectType<number>(vdomLike.getComponent(NativeCounter).vm.count)
+expectType<VueWrapper<InstanceType<typeof Component>>>(
+  vdom.findComponent(Component)
+)
+// An untyped import proves no renderer and keeps the VDOM overloads.
+const UntypedComponent: any = Component
+expectType<VueWrapper<any>>(vdom.findComponent(UntypedComponent))
+expectType<VueWrapper<any>[]>(vdomLike.findAllComponents(UntypedComponent))
+
+// Newer vue-tsc declares a Vapor SFC as a constructor whose instance has
+// $props; the instance of Vue's defineVaporComponent() has props instead.
+declare const VaporSfc: new () => {
+  vapor: true
+  $props: { label: string }
+  exposeProxy: { count: number } | null
+  block: Node
+}
+declare const DefinedVapor: new () => {
+  vapor: true
+  props: Readonly<{ label: string }>
+  exposeProxy: { count: number } | null
+}
+expectType<VaporWrapper<{ count: number }, { label: string }>>(
+  vdom.findComponent(VaporSfc)
+)
+expectType<number>(vdom.getComponent(VaporSfc).vm.count)
+// @ts-expect-error The instance's internal block is not an exposed binding.
+expectType<unknown>(vdom.getComponent(VaporSfc).vm.block)
+expectType<string>(vdom.findComponent(DefinedVapor).props('label'))
+expectType<number>(vdom.findAllComponents(DefinedVapor)[0]!.vm.count)
+// @ts-expect-error The key does not belong to the component.
+vdom.getComponent(DefinedVapor).props('missing')
+expectType<number>(wrapper.getComponent(VaporSfc).vm.count)
+expectType<string>(wrapper.getComponent(DefinedVapor).props('label'))
 
 expectType<DOMWrapper<Node>>(wrapper.find({ ref: 'button' }))
 expectType<Node>(vaporChild.get({ ref: 'button' }).element)
@@ -504,3 +572,17 @@ const eitherMember = mount(EitherMember, {
 })
 // @ts-expect-error Only one member exposes count.
 expectType<number>(eitherMember.vm.count)
+
+// Erased or broad VDOM constructors, and VDOM data named vapor, keep VDOM
+// results; only a Vapor instance shape selects the Vapor overload.
+declare const ErasedConstructor: new (...args: any[]) => any
+declare const BroadComponent: DefineComponent<any, any, any>
+const VdomWithVaporData = defineComponent({
+  data: () => ({ vapor: true as const }),
+  render: () => h('i')
+})
+expectType<VueWrapper<any>>(vdom.findComponent(ErasedConstructor))
+const broadMatch: VueWrapper = vdom.findComponent(BroadComponent)
+const dataMatch: VueWrapper = vdom.findComponent(VdomWithVaporData)
+expectType<true>(vdom.findAllComponents(VdomWithVaporData)[0]!.vm.vapor)
+void [broadMatch, dataMatch]

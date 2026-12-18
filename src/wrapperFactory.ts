@@ -6,10 +6,13 @@ import type {
 } from 'vue'
 import type { DOMWrapper as DOMWrapperType } from './domWrapper'
 import type { VueWrapper as VueWrapperType } from './vueWrapper'
+import type { VaporWrapper } from './vaporWrapper'
+import type { ObservedChild, ObservedVaporInstance } from './emit'
 
 export enum WrapperType {
   DOMWrapper,
-  VueWrapper
+  VueWrapper,
+  VaporWrapper
 }
 
 type DOMWrapperFactory = <T extends Node>(
@@ -21,10 +24,16 @@ type VueWrapperFactory = <T extends ComponentPublicInstance>(
   vm: T,
   setProps?: (props: Record<string, unknown>) => void
 ) => VueWrapperType<T>
+type VaporWrapperFactory = (
+  container: Element,
+  child: ObservedVaporInstance,
+  descendants: ReadonlyMap<number, ObservedChild> | undefined
+) => VaporWrapper<unknown>
 
 const factories: {
   [WrapperType.DOMWrapper]?: DOMWrapperFactory
   [WrapperType.VueWrapper]?: VueWrapperFactory
+  [WrapperType.VaporWrapper]?: VaporWrapperFactory
 } = {}
 
 export function registerFactory(
@@ -36,9 +45,10 @@ export function registerFactory(
   fn: VueWrapperFactory
 ): void
 export function registerFactory(
-  type: WrapperType.DOMWrapper | WrapperType.VueWrapper,
-  fn: any
-): void {
+  type: WrapperType.VaporWrapper,
+  fn: VaporWrapperFactory
+): void
+export function registerFactory(type: WrapperType, fn: any): void {
   factories[type] = fn
 }
 
@@ -46,6 +56,8 @@ export const createDOMWrapper: DOMWrapperFactory = (element, subTree) =>
   factories[WrapperType.DOMWrapper]!(element, subTree)
 export const createVueWrapper: VueWrapperFactory = (app, vm, setProps) =>
   factories[WrapperType.VueWrapper]!(app, vm, setProps)
+export const createVaporChildWrapper: VaporWrapperFactory = (...args) =>
+  factories[WrapperType.VaporWrapper]!(...args)
 
 export function createVdomChildWrapper(component: ComponentInternalInstance) {
   const { proxy, vnode, subTree } = component

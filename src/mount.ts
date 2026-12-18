@@ -12,6 +12,7 @@ import type {
 } from 'vue-component-type-helpers'
 import { createInstance } from './createInstance'
 import { attachVaporEmitListener } from './emit'
+import { rendersVapor } from './stubs'
 import type { GlobalMountOptions, MountingOptions } from './types'
 import { trackInstance } from './utils/autoUnmount'
 import type { VueWrapper } from './vueWrapper'
@@ -179,19 +180,34 @@ export function mount(
     return originalErrorHandler?.(err, instance, info)
   }
 
-  const releaseVaporHook = componentRef
-    ? undefined
-    : attachVaporEmitListener(app)
+  // Native mounts and VDOM mounts with interop both need the shared bridge:
+  // Vue reloads the DevTools hook whenever any Vapor app is created. Any
+  // plugin can install interop, so check the app rather than the options.
+  let releaseVaporHook: (() => void) | undefined
+  const restoreErrorHandler = () => {
+    app.config.errorHandler = originalErrorHandler
+  }
+  // wrap errorHandler -> attach Vapor bridge -> app.mount -> restore errorHandler -> create wrapper
+  //                      '----------- throws -----------'    '--------- fails or throws ----------'
+  //                      release bridge, remove el,          failAfterMount: app.unmount()
+  //                      restore config, rethrow             (releases bridge), remove el, rethrow
   let vm: ReturnType<typeof app.mount>
   try {
+    // Inside the try, so a failed setup still restores app.config.
+    if (!componentRef || rendersVapor(app)) {
+      releaseVaporHook = attachVaporEmitListener(app)
+    }
     vm = app.mount(el)
   } catch (error) {
     // A failed mount may never reach app.unmount(), which normally releases it.
     releaseVaporHook?.()
     el.remove()
+    try {
+      restoreErrorHandler()
+    } catch {
+      // A plugin can freeze app.config; keep the mount error.
+    }
     throw error
-  } finally {
-    app.config.errorHandler = originalErrorHandler
   }
 
   const failAfterMount = (error: unknown): never => {
@@ -203,6 +219,14 @@ export function mount(
       el.remove()
     }
     throw error
+  }
+
+  try {
+    restoreErrorHandler()
+  } catch (error) {
+    // A plugin can freeze app.config after mounting. Unmounting removes the
+    // DOM and releases global state, which this failed mount must not keep.
+    failAfterMount(error)
   }
 
   if (errorsOnMount.length) {
@@ -229,7 +253,14 @@ export function mount(
       return Reflect.has(appRef, property)
     }
   }
-  const wrapper = createVueWrapper(app, appRef, setProps)
+  let wrapper: ReturnType<typeof createVueWrapper>
+  try {
+    wrapper = createVueWrapper(app, appRef, setProps)
+  } catch (error) {
+    // Unmounting releases the shared DevTools bridge an interop mount holds.
+    if (releaseVaporHook) failAfterMount(error)
+    throw error
+  }
   trackInstance(wrapper)
   return wrapper
 }

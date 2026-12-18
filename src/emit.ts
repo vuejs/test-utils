@@ -8,7 +8,11 @@ import type {
 import { onBeforeUnmount, setDevtoolsHook } from 'vue'
 import domEvents from './constants/dom-events'
 import { getGlobalThis } from './utils'
-import type { VaporInstance } from './utils/getRootNodes'
+import {
+  type VaporInstance,
+  getVaporRootNodes,
+  isVaporInstance
+} from './utils/getRootNodes'
 
 type Events<T = unknown> = Record<number, Record<string, T[]>>
 
@@ -46,6 +50,7 @@ export type ObservedVaporInstance = VaporInstance & {
   exposeProxy: object | null
   refs: Record<string, unknown>
   parent: ObservedChild | null
+  isUnmounted: boolean
   isDeactivated?: boolean
 }
 
@@ -64,6 +69,8 @@ type VaporDevtoolsState = {
   children: Map<number, ObservedChild>
 }
 const vaporApps = new WeakMap<App, VaporDevtoolsState>()
+// Teleported Vapor DOM has no path back to its app, so keep live apps here.
+const liveVaporApps = new Set<App>()
 // All live VTU Vapor mounts share one global slot. Unmounting one must not
 // remove the bridge while another wrapper still relies on it.
 let activeVaporMounts = 0
@@ -85,6 +92,32 @@ export function getVaporAppDescendants(
     )
   }
   return state.children
+}
+
+// Without DevTools support there is no index; callers decide how to degrade.
+export function getObservedChildren(
+  app: App
+): ReadonlyMap<number, ObservedChild> | undefined {
+  const state = vaporApps.get(app)
+  return state?.supported ? state.children : undefined
+}
+
+// Finds the nearest VDOM ancestor of the indexed Vapor instance that rendered
+// a node, for DOM with no VDOM ancestor in its own tree (e.g. Teleport).
+export function findVdomOwnerOfVaporNode(
+  node: Node
+): ComponentInternalInstance | undefined {
+  for (const app of liveVaporApps) {
+    for (const child of getObservedChildren(app)?.values() ?? []) {
+      if (!isVaporInstance(child)) continue
+      if (!getVaporRootNodes(child).some(root => root.contains(node))) continue
+      let owner = child.parent as ObservedChild | null
+      while (owner && isVaporInstance(owner)) {
+        owner = owner.parent as ObservedChild | null
+      }
+      if (owner) return owner
+    }
+  }
 }
 
 export function emitted<T = unknown>(
@@ -140,6 +173,8 @@ export const attachEmitListener = () => {
   setDevtoolsHook(recorder as typeof devtools, {})
 }
 
+// Indexes the app's descendants and Vapor emits. VDOM mounts with interop
+// need this too: Vapor children render blocks instead of VNodes.
 export function attachVaporEmitListener(app: App) {
   const state: VaporDevtoolsState = {
     supported: false,
@@ -147,6 +182,7 @@ export function attachVaporEmitListener(app: App) {
     children: new Map()
   }
   vaporApps.set(app, state)
+  liveVaporApps.add(app)
   app.onUnmount(() => {
     state.history = undefined
     state.children.clear()
@@ -179,6 +215,8 @@ export function attachVaporEmitListener(app: App) {
   const release = () => {
     if (released) return
     released = true
+    // Unmounting and mount failures after setup both release the app.
+    liveVaporApps.delete(app)
     if (--activeVaporMounts !== 0) return
     const bridge = vaporBridge!
     vaporBridge = undefined
@@ -190,14 +228,20 @@ export function attachVaporEmitListener(app: App) {
   }
 
   const unmount = app.unmount
-  app.unmount = () => {
-    try {
-      unmount()
-    } finally {
-      // Vue runs onUnmount callbacks before removing child instances. Keep
-      // forwarding their removal events until teardown finishes or throws.
-      release()
+  try {
+    app.unmount = () => {
+      try {
+        unmount()
+      } finally {
+        // Vue runs onUnmount callbacks before removing child instances. Keep
+        // forwarding their removal events until teardown finishes or throws.
+        release()
+      }
     }
+  } catch (error) {
+    // A plugin can make app.unmount read-only; nothing else would release.
+    release()
+    throw error
   }
   return release
 }
@@ -340,8 +384,11 @@ const recorder = {
     const state = vaporApps.get(appContext.app)
     if (state) {
       state.children.delete(uid)
-      // Native Vapor roots don't go through VueWrapper.unmount().
-      if (component === root) removeEventHistoryForRoot(uid)
+      // Native Vapor roots don't go through VueWrapper.unmount(). A VDOM
+      // root with interop keeps its history, as without interop.
+      if (component === root && 'vapor' in component) {
+        removeEventHistoryForRoot(uid)
+      }
     }
     // Vue only emits `component:removed` to hooks implementing cleanupBuffer
     return getDownstreamHook()?.cleanupBuffer?.(component) ?? true

@@ -26,7 +26,7 @@ import {
   getComponentRegisteredName
 } from '../utils/componentName'
 import { config } from '../config'
-import { registerStub } from '../stubs'
+import { registerStub, stubDefinitions } from '../stubs'
 
 export type CustomCreateStub = (params: {
   name: string
@@ -127,7 +127,9 @@ export function copyStub(
 ): ConcreteComponent {
   const unwrapped = unwrapLegacyVueExtendComponent(stub)
   if (!isFunctionalComponent(unwrapped)) {
-    return { ...unwrapped }
+    const copy = { ...unwrapped }
+    stubDefinitions.set(copy, stub)
+    return copy
   }
 
   // A function stub must stay callable. A new function does not inherit
@@ -135,6 +137,7 @@ export function copyStub(
   const copy: typeof unwrapped = (...args) => unwrapped(...args)
   if (vapor || '__vapor' in unwrapped) Object.assign(copy, unwrapped)
   copy.props = unwrapped.props
+  stubDefinitions.set(copy, stub)
   return copy
 }
 
@@ -262,6 +265,8 @@ export interface CreateStubComponentsTransformerConfig {
   shallow?: boolean
   renderStubDefaultSlot: boolean
   stubApp?: App
+  // Records stubs for this VDOM app without native stub rendering rules.
+  registryApp?: App
 }
 
 export function createStubComponentsTransformer({
@@ -269,10 +274,13 @@ export function createStubComponentsTransformer({
   stubs = {},
   shallow = false,
   renderStubDefaultSlot = false,
-  stubApp
+  stubApp,
+  registryApp
 }: CreateStubComponentsTransformerConfig): VTUVNodeTypeTransformer {
+  // Without an app, stubs go to the registry shared by every VDOM mount.
+  const app = stubApp ?? registryApp
   const recordStub: typeof registerStub = replacement =>
-    registerStub(replacement, stubApp)
+    registerStub(replacement, app)
   const matchStub = createStubMatcher(stubs)
 
   // Vue remounts a component when its type changes, so parents resolving a
@@ -334,7 +342,10 @@ export function createStubComponentsTransformer({
     // case 2: custom implementation
     if (isComponent(stub)) {
       return reuseStub(type, stub, () => {
-        recordStub({ source: type, stub })
+        // The VNode transformer records the copy for every registry. A per-app
+        // registry skips the custom stub itself, so a real instance of it
+        // rendered elsewhere does not match the original (see stubDefinitions).
+        if (!app) recordStub({ source: type, stub })
         return copyStub(stub)
       })
     }
