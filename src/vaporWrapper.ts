@@ -23,6 +23,7 @@ import {
   listenToVaporNativeEvents
 } from './emit'
 import { createWrapperError } from './errorWrapper'
+import { getOriginalComponentFromStub, resolvedVaporStubs } from './stubs'
 import type { EmittedArgs, EmittedEventName, RefSelector } from './types'
 import { isComponent } from './utils'
 import {
@@ -527,7 +528,15 @@ export class VaporWrapper<
         if (!matchName(name, childName)) continue
       } else if (type !== selector) {
         // A definition selector matches by identity, even when names coincide.
-        continue
+        const original = getOriginalComponentFromStub(
+          type,
+          child.appContext.app
+        )
+        if (
+          !original ||
+          (original !== selector && resolvedVaporStubs.get(type) !== selector)
+        )
+          continue
       }
       if (typeof selector !== 'string' && !isDiscoverable(child, scope))
         continue

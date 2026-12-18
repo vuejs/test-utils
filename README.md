@@ -163,16 +163,34 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Shallow mounting and stubs, mounting-option slots/mixins/mocks and SSR
-are also unsupported.
+Mounting-option slots/mixins/mocks and SSR are unsupported.
 `global.directives` must use the Vapor function signature
 `(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
 in `config.global` for VDOM tests (mocks, mixins, stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
-defaults for VDOM mounts; passing them explicitly to `mount()` throws. The first
-Vapor mount that ignores such defaults logs a one-time warning listing them.
-Default transition stubs do not apply to Vapor mounts. Existing VDOM mounting
-remains compatible with Vue 3.5.
+defaults for VDOM mounts. The first Vapor mount that ignores user-set defaults
+logs a one-time warning listing them. Existing VDOM mounting remains compatible
+with Vue 3.5.
+
+With a Vue **development** build, native Vapor mounts accept `global.stubs` for
+components and support `shallow: true` or
+`shallowMount(Component, { experimentalVapor: true })`. If an alias does not
+match, use the component's definition name. VTU cannot distinguish two aliases
+of the same definition in the same parent. Use `false` to keep a child real in a
+shallow mount. From a `VaporWrapper`, find a stub by the original child definition,
+rather than the replacement. A `VueWrapper` cannot discover components or stubs
+below a Vapor boundary; use DOM queries there. A custom VDOM stub used in Vapor
+requires `vaporInteropPlugin`.
+
+Native mounts do not inherit automatic VDOM transition stubs, and
+`global.renderStubDefaultSlot` is unsupported on native mounts. VDOM-rooted
+mounts honor that option for generated stubs inside Vapor descendants too.
+Generated stubs for Transition and TransitionGroup keep their default slot in
+either renderer. Use `false` to keep the real built-in when shallow mounting.
+VTU generates stubs for children rendered by Vapor without calling
+`config.plugins.createStubs`, including when the root uses VDOM. To supply a
+replacement on that path, pass it explicitly in `global.stubs`. Vapor directive
+stubs are unsupported; `global.directives` still registers app directives.
 
 Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
 or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:

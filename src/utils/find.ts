@@ -1,4 +1,5 @@
 import type {
+  App,
   ComponentInternalInstance,
   VNode,
   VNodeArrayChildren,
@@ -105,13 +106,15 @@ export function matchesDefinition(
   // extract original component and also stub, which was
   // used to create specialized stub for render
 
+  const app = node.component?.appContext.app
+  const stubApp = app && 'vapor' in app ? (app as App) : undefined
   const nodeTypeCandidates: VNodeTypes[] = [
     node.type,
-    getOriginalComponentFromStub(node.type)
+    getOriginalComponentFromStub(node.type, stubApp)
   ].filter(Boolean) as VNodeTypes[]
 
   // our selector might be a stub itself
-  const target = getOriginalComponentFromStub(selector) ?? selector
+  const target = getOriginalComponentFromStub(selector, stubApp) ?? selector
 
   return nodeTypeCandidates.includes(target)
 }
