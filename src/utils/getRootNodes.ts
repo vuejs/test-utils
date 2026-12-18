@@ -2,12 +2,93 @@ import { isNotNullOrUndefined } from '../utils'
 import type { VNode, VNodeArrayChildren } from 'vue'
 import { ShapeFlags } from './vueShared'
 
+// Keep the boundary structural so declarations remain usable with Vue 3.5.
+export interface VaporInstance {
+  vapor: true
+  block: VaporBlock
+}
+
+type VaporBlock =
+  | Node
+  | VaporInstance
+  | { nodes: VaporBlock; placeholder?: Node; anchor?: Node; __vf?: number }
+  | VaporBlock[]
+  | null
+
+// Vue's internal Vapor fragment flags.
+const ForFragment = 1 << 3
+const SlotOutlet = 1 << 7
+const FlattenedSlot = 1 << 12
+
+// Vapor instances render a block instead of a VDOM subTree.
+export function isVaporInstance(
+  instance: object | null | undefined
+): instance is VaporInstance {
+  return !!instance && 'vapor' in instance
+}
+
+export function getVaporRootNodes(
+  block: VaporBlock,
+  forComponentSelector = false
+): Node[] {
+  if (block === null) return [] // async setup has not produced a block yet
+  if (block instanceof Node) return [block]
+  if (Array.isArray(block)) {
+    return block.flatMap(node => getVaporRootNodes(node, forComponentSelector))
+  }
+  if ('vapor' in block) {
+    return getVaporRootNodes(block.block, forComponentSelector)
+  }
+  if (forComponentSelector) {
+    const flags = block.__vf ?? 0
+    // Transition marks both native and interop slots as flattened.
+    if (flags & ForFragment || (flags & SlotOutlet && !(flags & FlattenedSlot)))
+      return []
+  }
+  // Teleport's source markers enclose only the children rendered in place.
+  if (block.placeholder && block.anchor) {
+    const nodes: Node[] = []
+    for (
+      let node: Node | null = block.placeholder;
+      node;
+      node = node.nextSibling
+    ) {
+      nodes.push(node)
+      if (node === block.anchor) break
+    }
+    return nodes
+  }
+  const nodes = getVaporRootNodes(block.nodes, forComponentSelector)
+  if (block.anchor) nodes.push(block.anchor)
+  return nodes
+}
+
+export function getVaporRootElement(
+  nodes: Node[],
+  multiRootFallback: 'parent' | 'first-node' = 'parent'
+) {
+  // Keep anchors for html(), but don't count them as rendered roots.
+  const roots = nodes.filter(
+    node =>
+      node.nodeType !== Node.COMMENT_NODE &&
+      !(node.nodeType === Node.TEXT_NODE && node.nodeValue === '')
+  )
+  if (roots.length === 1) return roots[0]
+  if (roots.length > 1 && multiRootFallback === 'parent') {
+    return roots[0]!.parentNode
+  }
+  return roots[0] ?? nodes[0]
+}
+
 export function getRootNodes(vnode: VNode): Node[] {
   if (vnode.shapeFlag & ShapeFlags.ELEMENT) {
     return [vnode.el as Node]
   } else if (vnode.shapeFlag & ShapeFlags.COMPONENT) {
-    const { subTree } = vnode.component!
-    return getRootNodes(subTree)
+    const component = vnode.component!
+    if (isVaporInstance(component)) {
+      return getVaporRootNodes(component)
+    }
+    return getRootNodes(component.subTree)
   } else if (vnode.shapeFlag & ShapeFlags.SUSPENSE) {
     return getRootNodes(vnode.suspense!.activeBranch!)
   } else if (

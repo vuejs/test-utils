@@ -1,4 +1,5 @@
 import type {
+  App,
   ComponentInternalInstance,
   VNode,
   VNodeArrayChildren,
@@ -10,6 +11,7 @@ import { getOriginalComponentFromStub } from '../stubs'
 import type { FindAllComponentsSelector } from '../types'
 import { isComponent } from '../utils'
 import { matchName } from './matchName'
+import { isVaporInstance } from './getRootNodes'
 import { unwrapLegacyVueExtendComponent } from './vueCompatSupport'
 import {
   getComponentName,
@@ -104,13 +106,15 @@ export function matchesDefinition(
   // extract original component and also stub, which was
   // used to create specialized stub for render
 
+  const app = node.component?.appContext.app
+  const stubApp = app && 'vapor' in app ? (app as App) : undefined
   const nodeTypeCandidates: VNodeTypes[] = [
     node.type,
-    getOriginalComponentFromStub(node.type)
+    getOriginalComponentFromStub(node.type, stubApp)
   ].filter(Boolean) as VNodeTypes[]
 
   // our selector might be a stub itself
-  const target = getOriginalComponentFromStub(selector) ?? selector
+  const target = getOriginalComponentFromStub(selector, stubApp) ?? selector
 
   return nodeTypeCandidates.includes(target)
 }
@@ -178,9 +182,14 @@ export function find(
   if (typeof selector === 'string') {
     // When searching by CSS selector we want only one (topmost) vnode for each el`
     matchingVNodes = matchingVNodes.filter(
-      (vnode: VNode) => vnode.component!.parent?.vnode.el !== vnode.el
+      (vnode: VNode) => vnode.component!.parent?.vnode?.el !== vnode.el
     )
   }
 
-  return matchingVNodes.map((vnode: VNode) => vnode.component!)
+  return matchingVNodes.map((vnode: VNode) => {
+    if (isVaporInstance(vnode.component)) {
+      throw new Error('Component discovery is not supported for Vapor')
+    }
+    return vnode.component!
+  })
 }
