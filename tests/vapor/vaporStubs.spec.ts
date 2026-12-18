@@ -221,22 +221,28 @@ describe('Vapor stubs', () => {
       expect(onChildClick).toHaveBeenCalledTimes(1)
     })
 
-    test('rejects native shallow mounting when Vue disables stubbing in production', () => {
-      const childSetup = vi.fn()
-      vi.stubEnv('NODE_ENV', 'production')
-      try {
-        expect(() =>
-          shallowMount(StubParent, {
-            experimentalVapor: true,
-            props: { name: 'Ada' },
-            global: { provide: { childSetup } }
-          })
-        ).toThrow('require a Vue development build with Vapor stubbing support')
-        expect(childSetup).not.toHaveBeenCalled()
-      } finally {
-        vi.unstubAllEnvs()
+    // Vite inlines Vue's NODE_ENV check in the browser bundle.
+    test.skipIf(typeof process === 'undefined' || !process.versions?.node)(
+      'rejects native shallow mounting when Vue disables stubbing in production',
+      () => {
+        const childSetup = vi.fn()
+        vi.stubEnv('NODE_ENV', 'production')
+        try {
+          expect(() =>
+            shallowMount(StubParent, {
+              experimentalVapor: true,
+              props: { name: 'Ada' },
+              global: { provide: { childSetup } }
+            })
+          ).toThrow(
+            'require a Vue development build with Vapor stubbing support'
+          )
+          expect(childSetup).not.toHaveBeenCalled()
+        } finally {
+          vi.unstubAllEnvs()
+        }
       }
-    })
+    )
 
     test.each([false, true])(
       'matches a late slot import alias against its author (dynamic: %s)',
