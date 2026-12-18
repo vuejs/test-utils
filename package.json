@@ -86,7 +86,7 @@
     "vitest": "5.1.2",
     "vue": "3.6.0-rc.21",
     "vue-router": "5.7.1",
-    "vue-tsc": "3.4.1",
+    "vue-tsc": "3.4.2",
     "vuex": "4.1.0"
   },
   "peerDependencies": {

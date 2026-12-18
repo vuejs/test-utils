@@ -45,17 +45,44 @@ import { createVdomChildWrapper, createVueWrapper } from './wrapperFactory'
 type VaporProps<Props> = ResolvedProps<ComponentPublicInstance<Props>>
 type VaporEventProps<Props> = ComponentPublicInstance<Props>['$props']
 
-// Some component types describe the whole instance, not just its exposed bindings.
-export type VaporExposed<C> =
-  ComponentExposed<C> extends { $props: any } | { vapor: true }
-    ? Record<string, unknown>
-    : ComponentExposed<C>
+// Vue 3.6's defineVaporComponent() and vue-tsc's Vapor SFCs construct the
+// instance. Match its shape without importing Vue 3.6 types.
+type VaporInstanceOf<C> = C extends abstract new (
+  ...args: any[]
+) => infer Instance
+  ? Instance extends { vapor: true }
+    ? Instance
+    : never
+  : never
 
-type VaporMatch<C> = VaporWrapper<
-  VaporExposed<C>,
-  ComponentProps<C>,
-  VaporResolvedProps<C>
->
+// Some component types describe the whole instance, not just its exposed
+// bindings. Distribute so each member of a union keeps its own bindings.
+export type VaporExposed<C> = C extends unknown
+  ? [VaporInstanceOf<C>] extends [never]
+    ? ComponentExposed<C> extends { $props: any } | { vapor: true }
+      ? Record<string, unknown>
+      : ComponentExposed<C>
+    : VaporInstanceOf<C> extends { exposeProxy: infer Exposed }
+      ? ProvenBindings<NonNullable<Exposed>>
+      : Record<string, unknown>
+  : never
+
+// Vue types exposeProxy as an open record when setup returns a block without
+// expose(). An index signature proves no binding, so don't make any callable.
+type ProvenBindings<Exposed> = string extends keyof Exposed
+  ? Record<string, unknown>
+  : Exposed
+
+// vue-tsc declares $props; Vue's own instance type declares props.
+type VaporInstanceProps<Instance> = Instance extends { $props: infer Props }
+  ? Props
+  : Instance extends { props: infer Props }
+    ? Props
+    : Record<string, unknown>
+
+type VaporMatch<C> = [VaporInstanceOf<C>] extends [never]
+  ? VaporWrapper<VaporExposed<C>, ComponentProps<C>, VaporResolvedProps<C>>
+  : VaporWrapper<VaporExposed<C>, VaporInstanceProps<VaporInstanceOf<C>>>
 
 // When the selector doesn't identify a renderer, both wrappers still expose
 // the inferred bindings. Only the VDOM branch has a public instance behind vm.

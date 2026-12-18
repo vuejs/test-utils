@@ -98,7 +98,7 @@ describe('Vapor stubs', () => {
           stubs: { StubbedChild: Replacement }
         }
       })
-      expect(mixed.getComponent(StubbedChild).element.tagName).toBe('EM')
+      expect(mixed.getComponent(StubbedChild).element.nodeName).toBe('EM')
       expect(previous.findComponent(Replacement).exists()).toBe(true)
     })
 
@@ -158,7 +158,7 @@ describe('Vapor stubs', () => {
       })
 
       await flushPromises()
-      expect(wrapper.getComponent(StubbedChild).element.tagName).toBe(
+      expect(wrapper.getComponent(StubbedChild).element.nodeName).toBe(
         'STUBBED-CHILD-STUB'
       )
       expect(childSetup).not.toHaveBeenCalled()
@@ -271,7 +271,7 @@ describe('Vapor stubs', () => {
         expect(
           outlet
             .findAllComponents(StubbedChild)
-            .map(child => child.element.tagName)
+            .map(child => child.element.nodeName)
         ).toEqual(['STRONG', 'PRIMARY-ACTION-STUB'])
         expect(childSetup).toHaveBeenCalledTimes(2)
       }
@@ -299,7 +299,7 @@ describe('Vapor stubs', () => {
         }
       })
 
-      expect(wrapper.getComponent(StubbedChild).element.tagName).toBe(
+      expect(wrapper.getComponent(StubbedChild).element.nodeName).toBe(
         'OTHER-REGISTRATION-STUB'
       )
     })
@@ -361,7 +361,7 @@ describe('Vapor stubs', () => {
       expect(live.get('strong').text()).toBe('Lin')
       await stubbed.setProps({ hide: false })
       const child = stubbed.getComponent(StubbedChild)
-      expect(child.element.tagName).toBe('STUBBED-CHILD-STUB')
+      expect(child.element.nodeName).toBe('STUBBED-CHILD-STUB')
       expect(child.attributes('name')).toBe('Ada')
       await stubbed.setProps({ name: 'Grace' })
       expect(child.attributes('name')).toBe('Grace')

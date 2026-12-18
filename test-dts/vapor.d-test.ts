@@ -470,3 +470,37 @@ expectType<VaporWrapper>(
     global: { stubs: { Child: true } }
   })
 )
+
+// Vue's defineVaporComponent() types exposeProxy as an open record when setup
+// returns a block without expose(). That does not prove any binding exists.
+declare const OpenExposed: new () => {
+  vapor: true
+  props: { label: string }
+  exposeProxy: Record<string, any> | null
+}
+const openExposed = mount(OpenExposed, {
+  experimentalVapor: true,
+  props: { label: 'open' }
+})
+expectType<unknown>(openExposed.vm.anything)
+// @ts-expect-error An unproven binding is not callable.
+openExposed.vm.nonexistent()
+
+// A union keeps the bindings of each member, constructor or callable.
+declare const ConstructorMember: new () => {
+  vapor: true
+  $props: { label: string }
+  exposeProxy: { count: number } | null
+}
+declare const CallableMember: ((
+  props: { label: string },
+  ctx: any,
+  expose: (exposed: { onlyGeneric: number }) => void
+) => any) & { __vapor: true }
+declare const EitherMember: typeof ConstructorMember | typeof CallableMember
+const eitherMember = mount(EitherMember, {
+  experimentalVapor: true,
+  props: { label: 'either' }
+})
+// @ts-expect-error Only one member exposes count.
+expectType<number>(eitherMember.vm.count)
