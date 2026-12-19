@@ -55,7 +55,8 @@ const MOUNT_OPTIONS: ReadonlyArray<keyof MountingOptions<any>> = [
   'props',
   'slots',
   'global',
-  'shallow'
+  'shallow',
+  'wrapper'
 ] as const
 
 function getInstanceOptions(
@@ -88,8 +89,9 @@ export function createInstance(
   let component: ConcreteComponent
   const instanceOptions = getInstanceOptions(options ?? {})
 
+  const wrapper = options?.wrapper
   const rootComponents: CreateStubComponentsTransformerConfig['rootComponents'] =
-    {}
+    { hasWrapper: !!wrapper }
 
   if (
     isFunctionalComponent(originalComponent) ||
@@ -210,11 +212,22 @@ export function createInstance(
       }
     },
     render() {
-      return h(
-        component as ComponentOptions,
-        props,
-        slots && toCompiledSlots(slots)
-      )
+      const defaultSlot = () =>
+        h(component as ComponentOptions, props, slots && toCompiledSlots(slots))
+
+      if (!wrapper) return defaultSlot()
+      const renderTarget = withCtx(defaultSlot)
+      const wrapperSlots = { default: () => renderTarget() }
+      rootComponents.renderingWrapper = true
+      try {
+        if (typeof wrapper === 'function') {
+          const render = wrapper as (slots: typeof wrapperSlots) => VNode
+          return render(wrapperSlots)
+        }
+        return h(wrapper, null, wrapperSlots)
+      } finally {
+        rootComponents.renderingWrapper = false
+      }
     }
   })
 

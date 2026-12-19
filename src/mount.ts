@@ -133,7 +133,8 @@ export function mount(
     app.config.errorHandler = originalErrorHandler
   }
 
-  if (errorsOnMount.length) {
+  const appRef = componentRef.value as ComponentPublicInstance | null
+  if (errorsOnMount.length || !appRef) {
     // Vue finished mounting despite the captured error, so tear down the app.
     try {
       app.unmount()
@@ -142,10 +143,12 @@ export function mount(
     } finally {
       el.remove()
     }
-    throw errorsOnMount[0]
+    if (errorsOnMount.length) throw errorsOnMount[0]
+    throw new Error(
+      'The component did not mount. Check that the wrapper and any stubs render the default slot.'
+    )
   }
 
-  const appRef = componentRef.value! as ComponentPublicInstance
   // we add `hasOwnProperty` so Jest can spy on the proxied vm without throwing
   // note that this is not necessary with Jest v27+ or Vitest, but is kept for compatibility with older Jest versions
   if (!app.hasOwnProperty) {

@@ -44,6 +44,11 @@ type RawProps = VNodeProps & {
   [Symbol.iterator]?: never
 } & Record<string, any>
 
+// Function values receive slots directly, unlike Vue functional components.
+type MountingWrapper =
+  | Exclude<Component, FunctionalComponent<any>>
+  | ((slots: { default: () => VNode }) => VNode)
+
 interface BaseMountingOptions<Props, Data = {}> {
   /**
    * Overrides component's default data. Must be a function.
@@ -81,6 +86,11 @@ interface BaseMountingOptions<Props, Data = {}> {
    * @see https://test-utils.vuejs.org/api/#slots
    */
   shallow?: boolean
+  /**
+   * Renders the mounted component in a component or render function's default slot.
+   * @see https://test-utils.vuejs.org/api/#wrapper
+   */
+  wrapper?: MountingWrapper
 }
 
 /**

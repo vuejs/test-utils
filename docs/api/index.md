@@ -21,6 +21,7 @@ interface MountingOptions<Props, Data = {}> {
   slots?: { [key: string]: Slot } & { default?: Slot }
   global?: GlobalMountOptions
   shallow?: boolean
+  wrapper?: Component | ((slots: { default: () => VNode }) => VNode)
 }
 
 function mount(Component, options?: MountingOptions): VueWrapper
@@ -856,6 +857,32 @@ test('shallow', () => {
 ::: tip
 `shallowMount()` is an alias to mounting a component with `shallow: true`.
 :::
+
+### wrapper
+
+Use `wrapper` to mount a component inside a parent that provides context. The parent must render its default slot. For example, if `ThemeProvider` provides a theme to its descendants, you can mount `ThemedButton` inside it with `mount(ThemedButton, { wrapper: ThemeProvider })`.
+
+To pass props to the parent, use a render function. Vue Test Utils treats all function values as render functions that receive slots, including Vue functional components.
+
+```js
+import { h } from 'vue'
+import { mount } from '@vue/test-utils'
+import ThemeProvider from './ThemeProvider.vue'
+import ThemedButton from './ThemedButton.vue'
+
+const button = mount(ThemedButton, {
+  wrapper: ({ default: slot }) =>
+    h(ThemeProvider, { theme: 'dark' }, { default: slot }),
+  props: { label: 'Save' }
+})
+
+await button.setProps({ label: 'Cancel' })
+expect(button.text()).toBe('Cancel')
+```
+
+The returned `VueWrapper` still points to `ThemedButton`. Its `vm`, `html()`, `text()`, `find()` and `setProps()` all operate on that component. To inspect the parent's DOM, use `button.element.parentElement` or query the container you passed to [`attachTo`](#attachTo).
+
+`shallowMount` keeps the parent and the mounted component intact while stubbing the mounted component's children. `renderToString` includes the parent's markup in the rendered HTML.
 
 ## Wrapper methods
 
