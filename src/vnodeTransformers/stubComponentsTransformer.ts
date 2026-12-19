@@ -256,11 +256,8 @@ export function createStubComponentsTransformer({
       return type
     }
 
-    const registeredName = getComponentRegisteredName(
-      instance,
-      type,
-      resolveComponentNameInSetup
-    )
+    // The parent may be between renders, so read its aliases directly.
+    const registeredName = getComponentRegisteredName(instance, type)
     const componentName = getComponentName(
       instance,
       type,

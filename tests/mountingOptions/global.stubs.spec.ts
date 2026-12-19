@@ -1267,7 +1267,7 @@ describe('mounting options: stubs', () => {
     expect(ownKeysCalls).toBe(callsAfterMount)
   })
 
-  it('scans setup state once per instance across distinct component types', () => {
+  it('scans setup state once on first render across distinct component types', () => {
     const mountWithChildren = (childCount: number) => {
       let ownKeysCalls = 0
 
@@ -1309,6 +1309,48 @@ describe('mounting options: stubs', () => {
 
     expect(mountWithChildren(4)).toBe(mountWithChildren(8))
   })
+
+  it.each([true, false])(
+    'resolves the latest setup alias for a previously unseen component (mount stub: %s)',
+    async startWithAlias => {
+      const First = defineComponent({ render: () => h('p', 'first') })
+      const Second = defineComponent({ render: () => h('p', 'second') })
+      const Parent = defineComponent({
+        setup: () => ({ Active: First, updated: ref(false) }),
+        methods: {
+          advance() {
+            this.Active = Second
+            this.updated = true
+          }
+        },
+        render() {
+          const child = startWithAlias
+            ? this.Active
+            : this.updated
+              ? First
+              : Second
+
+          return h('div', [
+            h('button', { onClick: this.advance }, 'Change alias'),
+            h(child)
+          ])
+        }
+      })
+
+      const wrapper = mount(Parent, { global: { stubs: { Active: true } } })
+      try {
+        expect(wrapper.find('active-stub').exists()).toBe(startWithAlias)
+        await wrapper.get('button').trigger('click')
+
+        expect(wrapper.find('active-stub').exists()).toBe(startWithAlias)
+        expect(wrapper.findAll('p').map(node => node.text())).toEqual(
+          startWithAlias ? [] : ['first']
+        )
+      } finally {
+        wrapper.unmount()
+      }
+    }
+  )
 
   it('uses the first setup state alias when aliases share a component', () => {
     const Child = defineComponent({
