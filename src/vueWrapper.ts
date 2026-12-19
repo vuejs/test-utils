@@ -133,7 +133,6 @@ export class VueWrapper<
   T extends ComponentPublicInstance = VM & ComponentPublicInstance
 > extends BaseWrapper<Node> {
   private readonly componentVM: T
-  private readonly rootVM: ComponentPublicInstance | undefined | null
   private readonly __app: App | null
   private readonly __setProps:
     | ((props: Record<string, unknown>) => void)
@@ -146,8 +145,6 @@ export class VueWrapper<
   ) {
     super(vm?.$el)
     this.__app = app
-    // root is null on functional components
-    this.rootVM = vm?.$root
     // `vm.$.setupState` is what the template has access to
     // so even if the component is closed (as they are by default for `script setup`)
     // a test will still be able to do something like
@@ -292,8 +289,7 @@ export class VueWrapper<
   }
 
   setProps(props: Partial<T['$props']>): Promise<void> {
-    // if this VM's parent is not the root or if setProps does not exist, error out
-    if (this.vm.$parent !== this.rootVM || !this.__setProps) {
+    if (!this.__setProps) {
       throw Error('You can only use setProps on your mounted component')
     }
     this.__setProps(props)
