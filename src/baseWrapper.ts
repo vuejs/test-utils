@@ -32,6 +32,7 @@ import type { VaporWrapper } from './vaporWrapper'
 import { type ObservedChild, getObservedChildren } from './emit'
 import {
   find,
+  findVaporRefTarget,
   matches,
   matchesDefinition,
   matchesInstanceDefinition
@@ -39,6 +40,7 @@ import {
 import { createWrapperError } from './errorWrapper'
 import { isElementVisible } from './utils/isElementVisible'
 import { isElement } from './utils/isElement'
+import { isDiscoverable } from './utils/componentDiscovery'
 import { isVaporInstance } from './utils/getRootNodes'
 import type { DOMWrapper } from './domWrapper'
 import {
@@ -211,38 +213,47 @@ export default abstract class BaseWrapper<
       }
 
       if (result && !(result instanceof Node)) {
-        // Vapor refs expose bindings without the public instance VueWrapper needs.
-        if (!(result as ComponentPublicInstance).$) {
-          throw new Error('Component discovery is not supported for Vapor')
+        if ((result as ComponentPublicInstance).$) {
+          return createVueWrapper(null, result as ComponentPublicInstance)
         }
-        return createVueWrapper(null, result as ComponentPublicInstance)
-      } else {
-        return createWrapperError('VueWrapper')
+        // A ref to a Vapor child holds its exposed bindings, not an instance.
+        const vapor = findVaporRefTarget(currentComponent, result as object)
+        if (vapor) return wrapComponent(vapor)
       }
+      return createWrapperError('VueWrapper')
     }
 
-    let rootComponent: ComponentInternalInstance | undefined
+    let rootComponent: ObservedChild | undefined
     if (
       matches(currentComponent.vnode, selector) &&
       this.element.contains(currentComponent.vnode.el as Node)
     ) {
       // Only CSS selectors can resolve to the component rendered at the root.
-      const rendered = currentComponent.subTree.component
+      // Vue types the interop instance as a VDOM one.
+      const rendered = currentComponent.subTree
+        .component as ObservedChild | null
       rootComponent =
-        typeof selector === 'string' && !isVaporInstance(rendered)
+        typeof selector === 'string'
           ? (rendered ?? currentComponent)
           : currentComponent
-      if (
+      // A Vapor child in an inactive branch is not found, as by definition.
+      if (isVaporInstance(rootComponent) && !isDiscoverable(rootComponent)) {
+        rootComponent = undefined
+      } else if (
         typeof selector === 'string' ||
-        matchesDefinition(rootComponent.vnode, selector)
+        matchesDefinition(currentComponent.vnode, selector)
       ) {
-        return createVdomChildWrapper(rootComponent)
+        return wrapComponent(rootComponent)
       }
     }
 
     // rank the candidates before wrapping one of them: a component rendered
     // from the selector wins over the root, which wins over others sharing its name
-    const candidates = find(currentComponent.subTree, selector)
+    const candidates = find(
+      currentComponent.subTree,
+      selector,
+      currentComponent.parent as ObservedChild | null
+    )
     const ranked = [
       ...candidates.filter(c => matchesInstanceDefinition(c, selector)),
       ...(rootComponent ? [rootComponent] : []),
@@ -252,7 +263,7 @@ export default abstract class BaseWrapper<
       const wrapper = wrapComponent(component)
       if (
         component === rootComponent ||
-        this.ownsComponent(component, wrapper)
+        this.ownsComponent(component, wrapper, selector)
       ) {
         return wrapper
       }
@@ -298,16 +309,21 @@ export default abstract class BaseWrapper<
       return []
     }
 
-    return find(currentComponent.subTree, selector).flatMap(component => {
+    return find(
+      currentComponent.subTree,
+      selector,
+      currentComponent.parent as ObservedChild | null
+    ).flatMap(component => {
       const wrapper = wrapComponent(component)
-      return this.ownsComponent(component, wrapper) ? [wrapper] : []
+      return this.ownsComponent(component, wrapper, selector) ? [wrapper] : []
     })
   }
 
   // whether a component found under the current component is inside this wrapper
   protected ownsComponent(
     _component: ObservedChild,
-    _wrapper: Pick<WrapperLike, 'element'>
+    _wrapper: Pick<WrapperLike, 'element'>,
+    _selector: FindAllComponentsSelector
   ): boolean {
     return true
   }

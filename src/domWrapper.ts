@@ -9,7 +9,11 @@ import BaseWrapper from './baseWrapper'
 import type WrapperLike from './interfaces/wrapperLike'
 import { WrapperType, registerFactory } from './wrapperFactory'
 import { type ObservedChild, findVdomOwnerOfVaporNode } from './emit'
-import type { RefSelector, VueElement } from './types'
+import type {
+  FindAllComponentsSelector,
+  RefSelector,
+  VueElement
+} from './types'
 import { isRefSelector } from './utils'
 import { createWrapperError } from './errorWrapper'
 import {
@@ -17,6 +21,7 @@ import {
   getVaporRootNodes,
   isVaporInstance
 } from './utils/getRootNodes'
+import { matchingRoots } from './utils/find'
 import { isElement } from './utils/isElement'
 import { looseEqual } from './utils/vueShared'
 
@@ -142,7 +147,8 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
 
   protected ownsComponent(
     component: ObservedChild,
-    wrapper: Pick<WrapperLike, 'element'>
+    wrapper: Pick<WrapperLike, 'element'>,
+    selector: FindAllComponentsSelector
   ): boolean {
     // The search started from the fragment's own component: already scoped.
     if (this.hasFragmentRoot && this.getFragmentComponent()) return true
@@ -153,9 +159,17 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
     // an anchor, or, when empty, nothing but the anchor Vue inserts for interop.
     const anchor = (component as { interopVNode?: VNode }).interopVNode
       ?.anchor as Node | null | undefined
-    const nodes = isVaporInstance(component)
-      ? [...getVaporRootNodes(component), ...(anchor ? [anchor] : [])]
-      : [wrapper.element]
+    // A CSS match is owned through a root that matched, not any root. Use
+    // the bound find() used, so both agree on which roots count.
+    const nodes = !isVaporInstance(component)
+      ? [wrapper.element]
+      : typeof selector === 'string'
+        ? matchingRoots(
+            component,
+            selector,
+            this.getDiscoveryComponent()?.parent as ObservedChild | null
+          )
+        : [...getVaporRootNodes(component), ...(anchor ? [anchor] : [])]
     return nodes.some(node => roots.some(root => root.contains(node)))
   }
 

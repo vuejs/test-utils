@@ -4,7 +4,6 @@ import {
   type ComponentPublicInstance,
   type CreateComponentPublicInstance,
   type ExtractPropTypes,
-  type VNode,
   nextTick,
   proxyRefs
 } from 'vue'
@@ -23,15 +22,9 @@ import {
   listenToVaporNativeEvents
 } from './emit'
 import { createWrapperError } from './errorWrapper'
-import { matchesVaporDefinition } from './utils/find'
+import { matchInstance } from './utils/find'
 import type { EmittedArgs, EmittedEventName, RefSelector } from './types'
 import { isComponent } from './utils'
-import {
-  getComponentName,
-  getComponentNameInRegistry,
-  getComponentNameInSetup,
-  getComponentRegisteredName
-} from './utils/componentName'
 import {
   getVaporRootElement,
   getVaporRootNodes,
@@ -43,8 +36,6 @@ import {
   isNameSelector,
   orderComponentMatches
 } from './utils/componentDiscovery'
-import { isElement } from './utils/isElement'
-import { matchName } from './utils/matchName'
 import type { ResolvedProps, VueWrapper } from './vueWrapper'
 import {
   WrapperType,
@@ -228,52 +219,6 @@ type DiscoveryWrapper<C> = C extends string
 // Repeated lookups share the same exposed proxy without keeping removed instances alive.
 const exposedVMs = new WeakMap<ObservedVaporInstance, Record<string, unknown>>()
 
-function getDescendantName(
-  child: ObservedChild,
-  type: VNode['type'],
-  requestedName: string
-): string {
-  const name = getComponentName(null, type)
-  if (name) return name
-
-  // A VDOM slot's render owner can differ from the instance's parent.
-  type OwnedVNode = VNode & { ctx?: ObservedChild }
-  const { vnode, interopVNode } = child as {
-    vnode?: OwnedVNode
-    interopVNode?: OwnedVNode
-  }
-  const owner = vnode?.ctx ?? interopVNode?.ctx
-  return (
-    getComponentRegisteredName(child, type, requestedName) ||
-    getComponentNameInRegistry(
-      (owner?.type as ComponentOptions | undefined)?.components,
-      type,
-      requestedName
-    ) ||
-    getComponentNameInRegistry(
-      (child.parent?.type as ComponentOptions | undefined)?.components,
-      type,
-      requestedName
-    ) ||
-    getComponentNameInSetup(owner, type, requestedName) ||
-    getComponentNameInRegistry(
-      child.appContext.app._context.components,
-      type,
-      requestedName
-    ) ||
-    ''
-  )
-}
-
-function componentRootElements(child: ObservedChild): Element[] {
-  // VDOM CSS discovery uses vnode.el. Vapor blocks can have several roots.
-  if (isVaporInstance(child)) {
-    return getVaporRootNodes(child, true).filter(isElement)
-  }
-  const root = child.vnode.el
-  return root instanceof Element ? [root] : []
-}
-
 // Reuse BaseWrapper's runtime DOM behavior without inheriting its VDOM discovery
 // overloads: a Vapor lookup can return a different wrapper for the same selector.
 // Omit also turns methods into properties, so leave out exists and setValue
@@ -432,59 +377,33 @@ export class VaporWrapper<
       if (!refs.size) return
     }
 
-    let name: string | undefined
-    if (isNameSelector(selector)) {
-      if (typeof selector.name !== 'string') {
-        throw new Error('Component discovery is not supported for Vapor')
-      }
-      name = selector.name
+    if (isNameSelector(selector) && typeof selector.name !== 'string') {
+      throw new Error('Component discovery is not supported for Vapor')
     }
 
+    // Prefer the outermost indexed descendant sharing a CSS root, even when
+    // its mount notification came after its children.
+    const isLive = (parent: ObservedChild) =>
+      descendantsByUid.get(parent.uid) === parent
     const matches: ComponentMatch[] = []
     for (const child of descendantsByUid.values()) {
-      const type = child.type
-      let node: Node | undefined
-      if (typeof selector === 'string') {
-        if (!isDiscoverable(child, scope)) continue
-        // For a multi-root component, a non-matching earlier root should not
-        // pull the component ahead of other CSS matches.
-        node = componentRootElements(child).find(root => {
-          if (!root.matches(selector)) return false
-
-          // Prefer the outermost indexed descendant sharing this element,
-          // even when its mount notification came after its children.
-          for (
-            let parent = child.parent as ObservedChild | null;
-            parent && parent !== scope;
-            parent = parent.parent as ObservedChild | null
-          ) {
-            if (
-              descendantsByUid.get(parent.uid) === parent &&
-              componentRootElements(parent).includes(root)
-            )
-              return false
-          }
-          return true
-        })
-        if (!node) continue
-      } else if (refs) {
+      let match: ComponentMatch | undefined
+      if (refs) {
         // Vapor refs hold Vue's exposed proxy, not the wrapper's vm proxy.
         // A VDOM ref can also hold the regular public instance proxy.
         const matchesExposed = child.exposeProxy && refs.has(child.exposeProxy)
         const matchesPublic =
           !isVaporInstance(child) && child.proxy && refs.has(child.proxy)
-        if (!matchesExposed && !matchesPublic) continue
-      } else if (name !== undefined) {
-        if (!isComponent(type)) continue
-        const childName = getDescendantName(child, type, name)
-        if (!matchName(name, childName)) continue
-      } else if (!matchesVaporDefinition(child, selector)) {
-        // A definition selector matches by identity, even when names coincide.
-        continue
+        if (matchesExposed || matchesPublic) match = { child }
+      } else {
+        match = matchInstance(
+          child,
+          selector as never,
+          scope as ObservedChild,
+          isLive
+        )
       }
-      if (typeof selector !== 'string' && !isDiscoverable(child, scope))
-        continue
-      matches.push({ child, node })
+      if (match && isDiscoverable(child, scope)) matches.push(match)
     }
 
     // Construct wrappers only after ranking so a single lookup runs extensions

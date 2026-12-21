@@ -177,10 +177,9 @@ components and support `shallow: true` or
 `shallowMount(Component, { experimentalVapor: true })`. If an alias does not
 match, use the component's definition name. VTU cannot distinguish two aliases
 of the same definition in the same parent. Use `false` to keep a child real in a
-shallow mount. From a `VaporWrapper`, find a stub by the original child definition,
-rather than the replacement. A `VueWrapper` cannot discover components or stubs
-below a Vapor boundary; use DOM queries there. A custom VDOM stub used in Vapor
-requires `vaporInteropPlugin`.
+shallow mount. From either wrapper, find a stub by the original child definition
+rather than the replacement, including below a Vapor boundary. A custom VDOM stub
+used in Vapor requires `vaporInteropPlugin`.
 
 Native mounts do not inherit automatic VDOM transition stubs, and
 `global.renderStubDefaultSlot` is unsupported on native mounts. VDOM-rooted
@@ -344,16 +343,17 @@ VDOM components rendering Vapor children can be mounted without
 `experimentalVapor` by installing `vaporInteropPlugin` in `global.plugins`.
 DOM assertions, `setProps` and `emitted` work on the VDOM wrapper.
 `findComponent`, `getComponent` and `findAllComponents` find a Vapor child by
-its component definition and return a Vapor wrapper whose `vm` holds only the
-child's `defineExpose` bindings. With a Vue development build or a production
+its component definition, name or CSS selector. `findComponent` and
+`getComponent` also resolve the wrapper's own template refs to a Vapor child.
+They return a Vapor wrapper whose `vm` holds only the child's `defineExpose`
+bindings. With a Vue development build or a production
 build with DevTools enabled, they also find components of either renderer
 inside a Vapor child, ordered by DOM position as on a native Vapor wrapper.
 The VDOM tree around that child still follows VNode order. Without DevTools
 they only find Vapor children rendered directly by VDOM, and lookups and `emitted()` on those children throw. A stubbed Vapor
 child rendered by VDOM is a VDOM stub, so the lookup returns the stub's
 `VueWrapper`. One rendered by a Vapor parent is a Vapor stub and returns a
-Vapor wrapper. Name, CSS and ref selectors on a VDOM wrapper do not find Vapor
-components, and throw when they would match one.
+Vapor wrapper.
 
 ## Coming from Vue 2 + Test Utils v1?
 

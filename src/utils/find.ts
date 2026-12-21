@@ -1,6 +1,8 @@
 import type {
   App,
   Component,
+  ComponentInternalInstance,
+  ComponentOptions,
   VNode,
   VNodeArrayChildren,
   VNodeChild,
@@ -21,7 +23,8 @@ import {
 import type { FindAllComponentsSelector } from '../types'
 import { isComponent } from '../utils'
 import { matchName } from './matchName'
-import { isVaporInstance } from './getRootNodes'
+import { getVaporRootNodes, isVaporInstance } from './getRootNodes'
+import { isElement } from './isElement'
 import {
   type ComponentMatch,
   isDiscoverable,
@@ -31,6 +34,7 @@ import {
 import { unwrapLegacyVueExtendComponent } from './vueCompatSupport'
 import {
   getComponentName,
+  getComponentNameInRegistry,
   getComponentNameInSetup,
   getComponentRegisteredName
 } from './componentName'
@@ -208,16 +212,111 @@ export function matchesVaporDefinition(
   )
 }
 
+function getDescendantName(
+  child: ObservedChild,
+  type: VNode['type'],
+  requestedName: string
+): string {
+  const name = getComponentName(null, type)
+  if (name) return name
+
+  // A VDOM slot's render owner can differ from the instance's parent.
+  type OwnedVNode = VNode & { ctx?: ObservedChild }
+  const { vnode, interopVNode } = child as {
+    vnode?: OwnedVNode
+    interopVNode?: OwnedVNode
+  }
+  const owner = vnode?.ctx ?? interopVNode?.ctx
+  return (
+    getComponentRegisteredName(child, type, requestedName) ||
+    getComponentNameInRegistry(
+      (owner?.type as ComponentOptions | undefined)?.components,
+      type,
+      requestedName
+    ) ||
+    getComponentNameInRegistry(
+      (child.parent?.type as ComponentOptions | undefined)?.components,
+      type,
+      requestedName
+    ) ||
+    getComponentNameInSetup(owner, type, requestedName) ||
+    getComponentNameInRegistry(
+      child.appContext.app._context.components,
+      type,
+      requestedName
+    ) ||
+    ''
+  )
+}
+
+function componentRootElements(child: ObservedChild): Element[] {
+  // VDOM CSS discovery uses vnode.el. Vapor blocks can have several roots.
+  if (isVaporInstance(child)) {
+    return getVaporRootNodes(child, true).filter(isElement)
+  }
+  const root = child.vnode.el
+  return root instanceof Element ? [root] : []
+}
+
+// The roots of a component that match a CSS selector, in DOM order. Like VDOM
+// CSS lookups, a root that an ancestor component also renders belongs to the
+// outermost one: the walk up stops at `bound` and skips ancestors that
+// `isLive` rejects.
+export function matchingRoots(
+  child: ObservedChild,
+  selector: string,
+  bound?: ObservedChild | null,
+  isLive: (ancestor: ObservedChild) => boolean = () => true
+): Element[] {
+  return componentRootElements(child).filter(root => {
+    if (!root.matches(selector)) return false
+    for (
+      let parent = child.parent as ObservedChild | null;
+      parent && parent !== bound;
+      parent = parent.parent as ObservedChild | null
+    ) {
+      if (isLive(parent) && componentRootElements(parent).includes(root))
+        return false
+    }
+    return true
+  })
+}
+
+// Whether an instance of either renderer matches a definition, name or CSS
+// selector. Native Vapor wrappers and VDOM lookups both use it, so a selector
+// means the same thing on both sides of a Vapor boundary. A CSS match returns
+// its first matching root (see matchingRoots), so that a non-matching earlier
+// root does not pull a multi-root component ahead of other CSS matches.
+export function matchInstance(
+  child: ObservedChild,
+  selector: FindAllComponentsSelector,
+  bound?: ObservedChild | null,
+  isLive?: (ancestor: ObservedChild) => boolean
+): ComponentMatch | undefined {
+  if (typeof selector === 'string') {
+    const [node] = matchingRoots(child, selector, bound, isLive)
+    return node ? { child, node } : undefined
+  }
+  if (isNameSelector(selector)) {
+    const { type } = child
+    if (typeof selector.name !== 'string' || !isComponent(type)) return
+    const name = getDescendantName(child, type, selector.name)
+    return matchName(selector.name, name) ? { child } : undefined
+  }
+  return matchesInstanceDefinition(child, selector) ? { child } : undefined
+}
+
 // Index each live match under every Vapor ancestor, checking each match's
 // ancestor chain once rather than once per Vapor boundary.
 function groupByVaporAncestor(
   children: Iterable<ObservedChild>,
-  selector: FindAllComponentsSelector
+  selector: FindAllComponentsSelector,
+  bound: ObservedChild | null
 ) {
-  const groups = new Map<ObservedChild, ObservedChild[]>()
+  const groups = new Map<ObservedChild, ComponentMatch[]>()
   for (const child of children) {
-    if (!matchesInstanceDefinition(child, selector) || !isDiscoverable(child))
-      continue
+    const match = matchInstance(child, selector, bound)
+    if (!match || !isDiscoverable(child)) continue
     for (
       let parent = child.parent as ObservedChild | null;
       parent;
@@ -225,8 +324,8 @@ function groupByVaporAncestor(
     ) {
       if (!isVaporInstance(parent)) continue
       const group = groups.get(parent)
-      if (group) group.push(child)
-      else groups.set(parent, [child])
+      if (group) group.push(match)
+      else groups.set(parent, [match])
     }
   }
   return groups
@@ -244,29 +343,28 @@ function groupByVaporAncestor(
 //   └─ Counter "after"      4
 //
 // Without DevTools there is no index: 2 and 3 are not found.
-// Name, CSS and ref selectors never cross a Vapor child, and throw on one.
+// Definition, name and CSS selectors all work this way. Ref selectors read the
+// owner's refs instead (see findVaporRefTarget).
+// `bound` is the parent of the component the lookup starts from: CSS root
+// sharing only counts ancestors inside the lookup (see matchingRoots).
 export function find(
   root: VNode,
-  selector: FindAllComponentsSelector
+  selector: FindAllComponentsSelector,
+  bound: ObservedChild | null = null
 ): ObservedChild[] {
-  // Only definition selectors cross Vapor boundaries; names, CSS and refs don't.
-  const byDefinition =
-    typeof selector !== 'string' &&
-    !isNameSelector(selector) &&
-    !('ref' in selector)
+  const crossesVapor = typeof selector === 'string' || !('ref' in selector)
   const matching = new Set<ObservedChild>()
   // Vapor boundaries share one app index; group it at most once per lookup.
-  let indexedMatches: Map<ObservedChild, ObservedChild[]> | undefined
+  let indexedMatches: Map<ObservedChild, ComponentMatch[]> | undefined
   const nodes: VNode[] = [root]
   while (nodes.length) {
     const node = nodes.shift()!
     // Vue types the interop instance as a VDOM one.
     const component = node.component as ObservedChild | null
     const isVapor = isVaporInstance(component)
-    // A Vapor child renders its own slots, so a definition lookup finds slot
-    // content through the index like the rest of the child, or not at all.
-    // Other selectors keep walking slot VNodes, as before.
-    if (!(isVapor && byDefinition)) aggregateChildren(nodes, node.children)
+    // A Vapor child renders its own slots, so a lookup finds slot content
+    // through the index like the rest of the child, or not at all.
+    if (!(isVapor && crossesVapor)) aggregateChildren(nodes, node.children)
     if (component && !isVapor) {
       aggregateChildren(nodes, [component.subTree])
     }
@@ -277,13 +375,13 @@ export function find(
     }
     if (!component) continue
 
-    if (isVapor && byDefinition) {
+    if (isVapor && crossesVapor) {
       // The VNode tree proves this child was rendered, with or without
       // DevTools, but not that it is still mounted and active.
       if (
         !component.isUnmounted &&
         isDiscoverable(component) &&
-        matchesInstanceDefinition(component, selector)
+        matchInstance(component, selector, bound)
       ) {
         matching.add(component)
       }
@@ -292,14 +390,12 @@ export function find(
       const app = component.appContext.app
       indexedMatches ??= groupByVaporAncestor(
         getObservedChildren(app)?.values() ?? [],
-        selector
+        selector,
+        bound
       )
-      const descendants: ComponentMatch[] = (
-        indexedMatches.get(component) ?? []
-      ).map(child => ({ child }))
       // The index is in mount order; rank this branch like a native wrapper.
       const ordered = orderComponentMatches(
-        descendants,
+        indexedMatches.get(component) ?? [],
         app._container.getRootNode(),
         false
       )
@@ -315,10 +411,41 @@ export function find(
     ) {
       continue
     }
-    if (isVapor) {
-      throw new Error('Component discovery is not supported for Vapor')
-    }
     matching.add(component)
   }
   return [...matching]
+}
+
+// A VDOM ref to a Vapor child holds the child's exposed proxy, which VTU can't
+// wrap. Find the live Vapor instance it belongs to: through the DevTools index,
+// or without it, among the Vapor children rendered directly in the owner's tree.
+// Like a definition lookup, a child in an inactive branch is not found.
+export function findVaporRefTarget(
+  owner: ComponentInternalInstance,
+  value: object
+): ObservedVaporInstance | undefined {
+  const isTarget = (child: ObservedChild | null) =>
+    isVaporInstance(child) &&
+    child.exposeProxy === value &&
+    !child.isUnmounted &&
+    isDiscoverable(child)
+  const indexed = getObservedChildren(owner.appContext.app)
+  if (indexed) {
+    for (const child of indexed.values()) {
+      if (isTarget(child)) return child as ObservedVaporInstance
+    }
+    return
+  }
+  const nodes: VNode[] = [owner.subTree]
+  while (nodes.length) {
+    const node = nodes.shift()!
+    const component = node.component as ObservedChild | null
+    if (isVaporInstance(component)) {
+      if (isTarget(component)) return component
+      continue
+    }
+    aggregateChildren(nodes, node.children)
+    if (component) aggregateChildren(nodes, [component.subTree])
+    if (node.suspense) aggregateChildren(nodes, [node.suspense.activeBranch])
+  }
 }

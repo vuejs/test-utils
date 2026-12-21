@@ -261,7 +261,7 @@ describe('Vapor interop', () => {
           }
         )
 
-      test('finds a Vapor child by its definition, never by its name', () => {
+      test('finds a Vapor child by its definition or its name', () => {
         const wrapper = mountCounters()
 
         const child = wrapper.findComponent(Counter)
@@ -277,10 +277,16 @@ describe('Vapor interop', () => {
         // A copy with the same name is a different definition.
         const Named = Object.assign({}, Counter, { name: 'Counter' })
         expect(wrapper.findAllComponents(Named)).toEqual([])
-        // Name selectors keep their VDOM-only scope.
-        expect(() => wrapper.findAllComponents({ name: 'Counter' })).toThrow(
-          'Component discovery is not supported for Vapor'
+        // A name matches every component called Counter, in render order.
+        expect(texts(wrapper.findAllComponents({ name: 'Counter' }))).toEqual([
+          'different component',
+          'First:0',
+          'Second:0'
+        ])
+        expect(wrapper.findComponent({ name: 'Counter' }).text()).toBe(
+          'different component'
         )
+        expect(wrapper.getComponent('.counter').text()).toBe('First:0')
       })
 
       test('gives a found Vapor child its props, exposed state and events', async () => {
@@ -338,6 +344,57 @@ describe('Vapor interop', () => {
         expect(parent.getComponent(Counter).vm).toBe(
           wrapper.findAllComponents(Counter)[1]!.vm
         )
+      })
+
+      test('finds components by name and CSS behind a Vapor boundary', () => {
+        const Parent = {
+          render: () =>
+            h('main', [
+              h(Counter, { label: 'before' }),
+              h('aside', [h(DiscoveryParent, { ids: ['a', 'b'] })]),
+              h(Counter, { label: 'after' })
+            ])
+        }
+        const wrapper = mount(Parent, { global: { plugins: [interop] } })
+        const all = ['before:0', 'a:0', 'b:0', 'after:0']
+
+        // Both selectors give the same order as a definition lookup.
+        expect(texts(wrapper.findAllComponents({ name: 'Counter' }))).toEqual(
+          all
+        )
+        expect(texts(wrapper.findAllComponents('.counter'))).toEqual(all)
+        const aside = wrapper.get('aside')
+        for (const selector of [{ name: 'Counter' }, '.counter']) {
+          expect(texts(aside.findAllComponents(selector))).toEqual([
+            'a:0',
+            'b:0'
+          ])
+        }
+        // A CSS match on a Vapor root wraps that Vapor component.
+        const parent = wrapper.getComponent('div')
+        expect(parent).not.toBeInstanceOf(VueWrapper)
+        expect(parent.element).toBe(
+          wrapper.getComponent(DiscoveryParent).element
+        )
+        expect(wrapper.findComponent({ name: 'Missing' }).exists()).toBe(false)
+      })
+
+      test('resolves a CSS match on the root to the Vapor child rendering it', () => {
+        const Parent = defineComponent({
+          props: { label: String },
+          render: () => h(Counter, { label: 'child' })
+        })
+        const wrapper = mount(Parent, {
+          props: { label: 'parent' },
+          global: { plugins: [interop] }
+        })
+
+        // Like VDOM, findComponent returns the rendered child, and
+        // findAllComponents leaves out a child sharing the wrapper's root.
+        const found = wrapper.findComponent('section')
+        expect(found).not.toBeInstanceOf(VueWrapper)
+        expect(found.element).toBe(wrapper.findComponent(Counter).element)
+        expect(wrapper.findAllComponents('section')).toEqual([])
       })
 
       test('finds newly inserted Vapor descendants in DOM order from a VDOM wrapper', async () => {
@@ -439,6 +496,55 @@ describe('Vapor interop', () => {
     })
 
     describe('from DOM and fragment wrappers', () => {
+      test('scopes a CSS match to the Vapor root that matched', () => {
+        const wrapper = mount(
+          { render: () => h('main', [h(Unexposed)]) },
+          { global: { plugins: [interop] } }
+        )
+
+        // Unexposed renders <p><b>first</b></p><b>second</b>. Only the second
+        // <b> is a root, and it sits next to the <p>, not inside it.
+        expect(wrapper.get('p').findAllComponents('b')).toEqual([])
+        expect(wrapper.get('p').findComponent('b').exists()).toBe(false)
+        expect(wrapper.get('main').findAllComponents('b')).toHaveLength(1)
+      })
+
+      test('finds a Vapor child through any root inside the DOM wrapper', () => {
+        const wrapper = mount(
+          { render: () => h('main', [h(Unexposed)]) },
+          { global: { plugins: [interop] } }
+        )
+        const second = wrapper.get('main > b')
+
+        // The <p> root matches first but lies outside; the second <b> is inside.
+        expect(second.findAllComponents('p, b')).toHaveLength(1)
+        expect(second.getComponent('p, b').element).toBe(
+          wrapper.get('p').element
+        )
+      })
+
+      test('ignores root sharing with components outside a fragment wrapper', () => {
+        const Fragment = () => [h(Counter, { label: 'inside' })]
+        const wrapper = mount(
+          { render: () => h('main', [h(GlobalDefaults)]) },
+          {
+            global: {
+              plugins: [interop],
+              components: { GlobalChild: Fragment }
+            }
+          }
+        )
+        const fragment = wrapper.getComponent(Fragment)
+
+        // GlobalDefaults also renders the <section>, but it is outside this
+        // lookup, so CSS finds the Counter like a definition lookup does.
+        expect(texts(fragment.findAllComponents('.counter'))).toEqual([
+          'inside:0'
+        ])
+        expect(fragment.getComponent('.counter').text()).toBe('inside:0')
+        expect(texts(fragment.findAllComponents(Counter))).toEqual(['inside:0'])
+      })
+
       test.each([
         {
           place: 'inside a VDOM element',
@@ -689,32 +795,65 @@ describe('Vapor interop', () => {
       })
     })
 
-    describe('without DevTools', () => {
-      // Vite inlines Vue's NODE_ENV check in the browser bundle.
-      test.skipIf(typeof process === 'undefined' || !process.versions?.node)(
-        'does not search slot content inside a Vapor child',
-        () => {
+    // Vite inlines Vue's NODE_ENV check in the browser bundle.
+    describe.skipIf(typeof process === 'undefined' || !process.versions?.node)(
+      'without DevTools',
+      () => {
+        beforeEach(({ onTestFinished }) => {
           vi.stubEnv('NODE_ENV', 'production')
-          try {
-            for (const slots of [
-              () => [h(Counter, { label: 's' })],
-              () => ({ default: () => h(Counter, { label: 's' }) })
-            ]) {
-              const wrapper = mount(
-                { render: () => h('div', [h(Card, null, slots())]) },
-                { global: { plugins: [interop] } }
-              )
-              expect(wrapper.text()).toContain('s:0')
-              // Array and function slots both render inside the Vapor child.
-              expect(wrapper.findAllComponents(Counter)).toEqual([])
-              wrapper.unmount()
-            }
-          } finally {
+          // Keep production mode through auto-unmount: these instances never registered for HMR.
+          onTestFinished(() => {
             vi.unstubAllEnvs()
+          })
+        })
+
+        test('does not search slot content inside a Vapor child', () => {
+          for (const slots of [
+            () => [h(Counter, { label: 's' })],
+            () => ({ default: () => h(Counter, { label: 's' }) })
+          ]) {
+            const wrapper = mount(
+              { render: () => h('div', [h(Card, null, slots())]) },
+              { global: { plugins: [interop] } }
+            )
+            expect(wrapper.text()).toContain('s:0')
+            // Array and function slots both render inside the Vapor child.
+            expect(wrapper.findAllComponents(Counter)).toEqual([])
+            wrapper.unmount()
           }
-        }
-      )
-    })
+        })
+
+        test('resolves a ref to a Vapor child inside a resolved Suspense', () => {
+          const Parent = {
+            components: { Counter },
+            template: '<Suspense><Counter label="inside" ref="c" /></Suspense>'
+          }
+          const wrapper = mount(Parent, { global: { plugins: [interop] } })
+
+          expect(wrapper.getComponent({ ref: 'c' }).text()).toBe('inside:0')
+        })
+
+        test('finds only direct Vapor children by name, CSS and ref', () => {
+          const Parent = {
+            components: { Counter, DiscoveryParent },
+            template: `<main><Counter label="direct" ref="direct" />
+                <DiscoveryParent :ids="['behind']" /></main>`
+          }
+          const wrapper = mount(Parent, { global: { plugins: [interop] } })
+
+          // The VNode tree reaches a direct child; only the index reaches past it.
+          expect(texts(wrapper.findAllComponents({ name: 'Counter' }))).toEqual(
+            ['direct:0']
+          )
+          expect(texts(wrapper.findAllComponents('.counter'))).toEqual([
+            'direct:0'
+          ])
+          expect(wrapper.getComponent({ ref: 'direct' }).text()).toBe(
+            'direct:0'
+          )
+        })
+      }
+    )
 
     describe('lookup cost', () => {
       test('scans the instance index once per lookup', () => {
@@ -872,7 +1011,7 @@ describe('Vapor interop', () => {
       { kind: 'exposed', Child: ExposedCounter, inList: true },
       { kind: 'unexposed', Child: Unexposed, inList: true }
     ])(
-      'rejects refs to an $kind Vapor child (v-for: $inList)',
+      'resolves refs to an $kind Vapor child (v-for: $inList)',
       ({ Child, inList }) => {
         const Parent = {
           components: { Child },
@@ -882,12 +1021,44 @@ describe('Vapor interop', () => {
         }
         const wrapper = mount(Parent, { global: { plugins: [interop] } })
 
-        // Neither exposing bindings nor collecting refs in a list makes a Vapor child a VDOM instance.
-        const error = 'Component discovery is not supported for Vapor'
-        expect(() => wrapper.findComponent({ ref: 'child' })).toThrow(error)
-        expect(() => wrapper.getComponent({ ref: 'child' })).toThrow(error)
+        // The ref holds the child's exposed bindings, or a list of them;
+        // either way it resolves to the first Vapor child.
+        const first = wrapper.findAllComponents(Child)[0]!
+        const found = wrapper.getComponent({ ref: 'child' })
+        expect(found.vm).toBe(first.vm)
+        expect(found.element).toBe(first.element)
+        expect(wrapper.findComponent({ ref: 'missing' }).exists()).toBe(false)
       }
     )
+
+    test('finds no Vapor child in a deactivated KeepAlive pane', async () => {
+      const show = ref(true)
+      const Pane = {
+        components: { Counter },
+        template: '<Counter label="pane" ref="c" />'
+      }
+      const Parent = {
+        render: () =>
+          h(Vue.KeepAlive, null, [show.value ? h(Pane) : h('i', 'other')])
+      }
+      const wrapper = mount(Parent, { global: { plugins: [interop] } })
+      const pane = wrapper.getComponent(Pane)
+      const found = () => [
+        pane.findComponent(Counter).exists(),
+        pane.findComponent({ ref: 'c' }).exists(),
+        pane.findComponent('.counter').exists()
+      ]
+      expect(found()).toEqual([true, true, true])
+
+      // Ref and root CSS lookups agree with the definition lookup.
+      show.value = false
+      await Vue.nextTick()
+      expect(found()).toEqual([false, false, false])
+
+      show.value = true
+      await Vue.nextTick()
+      expect(found()).toEqual([true, true, true])
+    })
 
     test('finds VDOM component refs alongside a Vapor sibling', () => {
       const Child = defineComponent({
