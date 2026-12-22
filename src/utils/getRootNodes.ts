@@ -15,10 +15,18 @@ type VaporBlock =
   | VaporBlock[]
   | null
 
-// Vue's internal Vapor fragment flags.
-const ForFragment = 1 << 3
-const SlotOutlet = 1 << 7
-const FlattenedSlot = 1 << 10
+function stopsCssComponentRootTraversal(block: { __vf?: number }): boolean {
+  // Vue 3.6.0-rc.20's internal Vapor fragment flags.
+  const ForFragment = 1 << 3
+  const SlotOutlet = 1 << 7
+  const FlattenedSlot = 1 << 10
+  const flags = block.__vf ?? 0
+  // Transition marks both native and VDOM-backed outlets as flattened.
+  return !!(
+    flags & ForFragment ||
+    (flags & SlotOutlet && !(flags & FlattenedSlot))
+  )
+}
 
 // Vapor instances render a block instead of a VDOM subTree.
 export function isVaporInstance(
@@ -39,12 +47,7 @@ export function getVaporRootNodes(
   if ('vapor' in block) {
     return getVaporRootNodes(block.block, forComponentSelector)
   }
-  if (forComponentSelector) {
-    const flags = block.__vf ?? 0
-    // Transition marks both native and interop slots as flattened.
-    if (flags & ForFragment || (flags & SlotOutlet && !(flags & FlattenedSlot)))
-      return []
-  }
+  if (forComponentSelector && stopsCssComponentRootTraversal(block)) return []
   // Teleport's source markers enclose only the children rendered in place.
   if (block.placeholder && block.anchor) {
     const nodes: Node[] = []
