@@ -69,6 +69,24 @@ describe('mount: general tests', () => {
     expect(unmounted).toHaveBeenCalledTimes(1)
   })
 
+  it('can mount another component after a failed mount whose unmount hook throws', () => {
+    const ThrowingComponent = defineComponent({
+      mounted() {
+        throw new Error('mount failed')
+      },
+      unmounted() {
+        throw new Error('unmount failed')
+      },
+      render: () => h('div')
+    })
+
+    expect(() => mount(ThrowingComponent)).toThrow('mount failed')
+
+    const wrapper = mount(Hello)
+
+    expect(wrapper.text()).toContain('Hello')
+  })
+
   it('should not warn on readonly hasOwnProperty when mounting a component', () => {
     const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
