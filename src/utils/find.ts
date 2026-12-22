@@ -291,11 +291,26 @@ export function matchInstance(
   child: ObservedChild,
   selector: FindAllComponentsSelector,
   bound?: ObservedChild | null,
-  isLive?: (ancestor: ObservedChild) => boolean
+  isLive?: (ancestor: ObservedChild) => boolean,
+  within?: Node
 ): ComponentMatch | undefined {
   if (typeof selector === 'string') {
-    const [node] = matchingRoots(child, selector, bound, isLive)
+    // A multi-root component can match outside this element. Rank it by the
+    // first root that both matches the selector and belongs to this scope.
+    const node = matchingRoots(child, selector, bound, isLive).find(
+      root => !within || within.contains(root)
+    )
     return node ? { child, node } : undefined
+  }
+  if (within) {
+    const nodes = isVaporInstance(child)
+      ? [
+          ...getVaporRootNodes(child),
+          (child as { interopVNode?: VNode }).interopVNode?.anchor
+        ]
+      : [child.vnode.el]
+    if (!nodes.some(node => node instanceof Node && within.contains(node)))
+      return
   }
   if (isNameSelector(selector)) {
     const { type } = child
@@ -304,6 +319,35 @@ export function matchInstance(
     return matchName(selector.name, name) ? { child } : undefined
   }
   return matchesInstanceDefinition(child, selector) ? { child } : undefined
+}
+
+export function findIndexedComponents(
+  index: ReadonlyMap<number, ObservedChild>,
+  scope: ObservedChild,
+  selector: FindAllComponentsSelector | Set<unknown>,
+  tree: Node,
+  firstOnly: boolean,
+  within?: Node
+): ObservedChild[] {
+  // Prefer the outermost live descendant sharing a CSS root, even if it was
+  // indexed after its children. Apply DOM scope before ranking the matches.
+  const isLive = (ancestor: ObservedChild) =>
+    index.get(ancestor.uid) === ancestor
+  const matches: ComponentMatch[] = []
+  for (const child of index.values()) {
+    let match: ComponentMatch | undefined
+    if (selector instanceof Set) {
+      // Vapor refs hold Vue's exposed proxy; VDOM refs can hold a public proxy.
+      const exposed = child.exposeProxy && selector.has(child.exposeProxy)
+      const publicProxy =
+        !isVaporInstance(child) && child.proxy && selector.has(child.proxy)
+      if (exposed || publicProxy) match = { child }
+    } else {
+      match = matchInstance(child, selector, scope, isLive, within)
+    }
+    if (match && isDiscoverable(child, scope)) matches.push(match)
+  }
+  return orderComponentMatches(matches, tree, firstOnly)
 }
 
 // Index each live match under every Vapor ancestor, checking each match's

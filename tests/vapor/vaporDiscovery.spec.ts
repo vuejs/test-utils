@@ -39,11 +39,46 @@ const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
 describe('Vapor component discovery', () => {
   enableAutoUnmount(afterEach)
 
+  test('scopes component lookups from native Vapor DOM wrappers', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['a', 'b'] }
+    })
+    const div = root.get('div')
+    const first = div.get('section[aria-label="a"]')
+    const second = div.get('section[aria-label="b"]')
+    const button = second.get('button')
+
+    const counters = div.findAllComponents(Counter)
+    expect(counters.map(counter => counter.text())).toEqual(['a:0', 'b:0'])
+    expect(counters[0]).toBeInstanceOf(VaporWrapper)
+    expect(
+      first.findAllComponents(Counter).map(counter => counter.text())
+    ).toEqual(['a:0'])
+    // A single lookup must rank only the matches in scope, even when the first
+    // match in the mount is outside it.
+    expect(second.findComponent(Counter).text()).toBe('b:0')
+    expect(first.getComponent(Counter).element).toBe(first.element)
+    expect(second.getComponent({ name: 'Counter' }).text()).toBe('b:0')
+    expect(second.getComponent('.counter').text()).toBe('b:0')
+    expect(div.findComponent({ ref: 'counter' }).exists()).toBe(false)
+    expect(button.findComponent(Counter).exists()).toBe(false)
+    expect(button.findComponent('.counter').exists()).toBe(false)
+    expect(() => button.getComponent(Counter)).toThrow(
+      'Unable to get specified component'
+    )
+    expect(button.findAllComponents(Counter)).toEqual([])
+  })
+
   test('queries a teleported child without widening the root wrapper', async () => {
     const root = mount(DiscoveryTeleport, { experimentalVapor: true })
     const child = root.getComponent(Counter)
     const button = child.get('button')
 
+    expect(child.get('section').getComponent(Counter).element).toBe(
+      child.element
+    )
+    expect(button.findComponent(Counter).exists()).toBe(false)
     expect(document.body.querySelector('.teleported-sibling')).not.toBeNull()
     expect(child.findAll('button').map(wrapper => wrapper.element)).toEqual([
       button.element

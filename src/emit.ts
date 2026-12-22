@@ -102,11 +102,13 @@ export function getObservedChildren(
   return state?.supported ? state.children : undefined
 }
 
-// Finds the nearest VDOM ancestor of the indexed Vapor instance that rendered
-// a node, for DOM with no VDOM ancestor in its own tree (e.g. Teleport).
-export function findVdomOwnerOfVaporNode(
+// Teleported DOM can sit outside its app's container. Recover the app only
+// when an indexed Vapor child's rendered root contains the queried node.
+// Keep looking for a VDOM owner before falling back to a native app root.
+export function findDiscoveryOwnerOfVaporNode(
   node: Node
-): ComponentInternalInstance | undefined {
+): ObservedChild | undefined {
+  let vaporRoot: ObservedChild | undefined
   for (const app of liveVaporApps) {
     for (const child of getObservedChildren(app)?.values() ?? []) {
       if (!isVaporInstance(child)) continue
@@ -116,8 +118,11 @@ export function findVdomOwnerOfVaporNode(
         owner = owner.parent as ObservedChild | null
       }
       if (owner) return owner
+      const root = app._instance as ObservedChild | null
+      if (root && isVaporInstance(root)) vaporRoot ??= root
     }
   }
+  return vaporRoot
 }
 
 export function emitted<T = unknown>(

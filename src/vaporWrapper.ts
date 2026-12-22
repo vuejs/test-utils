@@ -22,26 +22,26 @@ import {
   listenToVaporNativeEvents
 } from './emit'
 import { createWrapperError } from './errorWrapper'
-import { matchInstance } from './utils/find'
-import type { EmittedArgs, EmittedEventName, RefSelector } from './types'
+import { findIndexedComponents } from './utils/find'
+import type {
+  EmittedArgs,
+  EmittedEventName,
+  FindAllComponentsSelector,
+  RefSelector
+} from './types'
 import { isComponent } from './utils'
 import {
   getVaporRootElement,
   getVaporRootNodes,
   isVaporInstance
 } from './utils/getRootNodes'
-import {
-  type ComponentMatch,
-  isDiscoverable,
-  isNameSelector,
-  orderComponentMatches
-} from './utils/componentDiscovery'
+import { isDiscoverable, isNameSelector } from './utils/componentDiscovery'
 import type { ResolvedProps, VueWrapper } from './vueWrapper'
 import {
   WrapperType,
-  createVdomChildWrapper,
   createVueWrapper,
-  registerFactory
+  registerFactory,
+  wrapComponent
 } from './wrapperFactory'
 
 type VaporProps<Props> = ResolvedProps<ComponentPublicInstance<Props>>
@@ -381,48 +381,24 @@ export class VaporWrapper<
       throw new Error('Component discovery is not supported for Vapor')
     }
 
-    // Prefer the outermost indexed descendant sharing a CSS root, even when
-    // its mount notification came after its children.
-    const isLive = (parent: ObservedChild) =>
-      descendantsByUid.get(parent.uid) === parent
-    const matches: ComponentMatch[] = []
-    for (const child of descendantsByUid.values()) {
-      let match: ComponentMatch | undefined
-      if (refs) {
-        // Vapor refs hold Vue's exposed proxy, not the wrapper's vm proxy.
-        // A VDOM ref can also hold the regular public instance proxy.
-        const matchesExposed = child.exposeProxy && refs.has(child.exposeProxy)
-        const matchesPublic =
-          !isVaporInstance(child) && child.proxy && refs.has(child.proxy)
-        if (matchesExposed || matchesPublic) match = { child }
-      } else {
-        match = matchInstance(
-          child,
-          selector as never,
-          scope as ObservedChild,
-          isLive
-        )
-      }
-      if (match && isDiscoverable(child, scope)) matches.push(match)
-    }
-
     // Construct wrappers only after ranking so a single lookup runs extensions
     // for the winner alone.
-    for (const child of orderComponentMatches(
-      matches,
+    for (const child of findIndexedComponents(
+      descendantsByUid,
+      scope as ObservedChild,
+      refs ?? (selector as FindAllComponentsSelector),
       this.mountContainer.getRootNode(),
       firstOnly
     )) {
-      const wrapper = isVaporInstance(child)
-        ? new VaporWrapper(this.mountContainer, child, descendantsByUid)
-        : refs
+      const wrapper =
+        refs && !isVaporInstance(child)
           ? createVueWrapper(
               null,
               (child.exposeProxy && refs.has(child.exposeProxy)
                 ? child.exposeProxy
                 : child.proxy) as ComponentPublicInstance
             )
-          : createVdomChildWrapper(child)
+          : wrapComponent(child, this.mountContainer, descendantsByUid)
       // Only a definition selector ties the wrapper's bindings to the selector type.
       yield wrapper as DiscoveryWrapper<T>
     }

@@ -8,7 +8,7 @@ import { config } from './config'
 import BaseWrapper from './baseWrapper'
 import type WrapperLike from './interfaces/wrapperLike'
 import { WrapperType, registerFactory } from './wrapperFactory'
-import { type ObservedChild, findVdomOwnerOfVaporNode } from './emit'
+import { type ObservedChild, findDiscoveryOwnerOfVaporNode } from './emit'
 import type {
   FindAllComponentsSelector,
   RefSelector,
@@ -90,31 +90,29 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
   //
   //   own component (getCurrentComponent)        VDOM elements, refs
   //   -> nearest DOM ancestor's owner            Vapor DOM inside a VDOM parent
-  //   -> mount container's VDOM root             Vapor child as the root
-  //   -> owner found via the Vapor index         teleported Vapor DOM
+  //   -> mount container's app root              Vapor child or native Vapor root
+  //   -> owner found via the Vapor index         DOM inside an indexed Vapor root
   //
-  // Starting higher up can return siblings, so ownsComponent() keeps
-  // only matches rendered inside this element. Refs never use the fallbacks,
-  // so a sibling's refs stay hidden.
-  protected getDiscoveryComponent() {
+  // Starting higher up can return siblings. The VDOM walk uses ownsComponent()
+  // to filter them out; the native index filters by this element before ranking.
+  // Refs never use the fallbacks, so a sibling's refs stay hidden.
+  protected getDiscoveryComponent(): ObservedChild | undefined {
     const component = this.getCurrentComponent()
     if (component) return component
-    let owner: ComponentInternalInstance | undefined
     for (
       let parent = this.element.parentElement as VueElement | null;
-      parent && !owner;
+      parent;
       parent = parent.parentElement as VueElement | null
     ) {
-      // Vue records the app on the mount container. Only a VDOM root has a
-      // subTree to search from.
-      const root = (parent as { __vue_app__?: App }).__vue_app__?._instance
-      owner =
-        parent.__vueParentComponent ??
-        (root && !isVaporInstance(root)
-          ? (root as ComponentInternalInstance)
-          : undefined)
+      if (parent.__vueParentComponent) return parent.__vueParentComponent
+      // A Vapor root is a scope for the app's index, not a VNode search start.
+      const root = (parent as { __vue_app__?: App }).__vue_app__?._instance as
+        | ObservedChild
+        | null
+        | undefined
+      if (root) return root
     }
-    return owner ?? findVdomOwnerOfVaporNode(this.element)
+    return findDiscoveryOwnerOfVaporNode(this.element)
   }
 
   find<K extends keyof HTMLElementTagNameMap>(

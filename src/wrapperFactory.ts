@@ -7,7 +7,12 @@ import type {
 import type { DOMWrapper as DOMWrapperType } from './domWrapper'
 import type { VueWrapper as VueWrapperType } from './vueWrapper'
 import type { VaporWrapper } from './vaporWrapper'
-import type { ObservedChild, ObservedVaporInstance } from './emit'
+import {
+  type ObservedChild,
+  type ObservedVaporInstance,
+  getObservedChildren
+} from './emit'
+import { isVaporInstance } from './utils/getRootNodes'
 
 export enum WrapperType {
   DOMWrapper,
@@ -65,4 +70,19 @@ export function createVdomChildWrapper(component: ComponentInternalInstance) {
 
   // Functional components have rendered DOM but no public instance.
   return createDOMWrapper(vnode.el as Element, subTree)
+}
+
+export function wrapComponent(
+  component: ObservedChild,
+  container?: Element,
+  index?: ReadonlyMap<number, ObservedChild>
+) {
+  if (!isVaporInstance(component)) return createVdomChildWrapper(component)
+  const app = component.appContext.app
+  // Without DevTools the child still resolves; only its own lookups need the index.
+  return createVaporChildWrapper(
+    container ?? app._container,
+    component,
+    index ?? getObservedChildren(app)
+  )
 }
