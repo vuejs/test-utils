@@ -289,7 +289,6 @@ export function createInstance(
   installVNodeTransformer(
     app,
     createVNodeTransformer({
-      rootComponents,
       transformers: [
         createStubComponentsTransformer({
           rootComponents,

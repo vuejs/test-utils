@@ -1,4 +1,4 @@
-import type { Directive } from 'vue'
+import type { ConcreteComponent, Directive } from 'vue'
 import { isObjectComponent } from '../utils'
 import { matchName } from '../utils/matchName'
 import type { VTUVNodeTypeTransformer } from './util'
@@ -21,8 +21,14 @@ export function createStubDirectivesTransformer({
   const findStubName = (registeredName: string) =>
     stubNames.find(stubName => matchName(registeredName, stubName))
 
+  // Vue remounts a component when its type changes, so always return the same one
+  const patchedTypes: WeakMap<object, ConcreteComponent> = new WeakMap()
+
   return function directivesTransformer(type) {
     if (isObjectComponent(type) && type.directives) {
+      const cachedType = patchedTypes.get(type)
+      if (cachedType) return cachedType
+
       // We want to change component types as rarely as possible
       // So first we check if there are any directives we should stub
       const directivesToPatch = Object.keys(type.directives).flatMap(name => {
@@ -42,7 +48,7 @@ export function createStubDirectivesTransformer({
         })
       )
 
-      return {
+      const patchedType: ConcreteComponent = {
         ...type,
         directives: {
           ...type.directives,
@@ -50,6 +56,8 @@ export function createStubDirectivesTransformer({
           ...replacementDirectives
         }
       }
+      patchedTypes.set(type, patchedType)
+      return patchedType
     }
 
     return type
