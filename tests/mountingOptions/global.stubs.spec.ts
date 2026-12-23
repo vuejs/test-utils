@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Directive } from 'vue'
+import type { Component, Directive } from 'vue'
 import {
   KeepAlive,
   defineAsyncComponent,
@@ -22,6 +22,7 @@ import ComponentWithoutName from '../components/ComponentWithoutName.vue'
 import ComponentWithSlots from '../components/ComponentWithSlots.vue'
 import ScriptSetupWithChildren from '../components/ScriptSetupWithChildren.vue'
 import AutoImportScriptSetup from '../components/AutoImportScriptSetup.vue'
+import ScriptSetupWithAliasedChild from '../components/ScriptSetupWithAliasedChild.vue'
 
 describe('mounting options: stubs', () => {
   const configStubsSave = config.global.stubs
@@ -418,6 +419,70 @@ describe('mounting options: stubs', () => {
       }
     })
     expect(wrapper.html()).toBe(`<script-setup-stub></script-setup-stub>`)
+  })
+
+  describe('component imported under an alias in script setup', () => {
+    const CustomStub = { template: '<span>custom</span>' }
+    const realButton = '<button>one</button>'
+
+    it.each<{
+      case: string
+      stubs: Record<string, boolean | Component>
+      shallow?: boolean
+      html: string
+    }>([
+      {
+        case: 'stubs by component name',
+        stubs: { RealLeaf: true },
+        html: '<real-leaf-stub label="one"></real-leaf-stub>'
+      },
+      {
+        case: 'uses a custom stub keyed by kebab-case component name',
+        stubs: { 'real-leaf': CustomStub },
+        html: '<span label="one">custom</span>'
+      },
+      {
+        case: 'prefers the alias over the component name',
+        stubs: { RealLeaf: CustomStub, Alias: true },
+        html: '<alias-stub label="one"></alias-stub>'
+      },
+      {
+        case: 'does not fall back to the component name when the alias opts out',
+        stubs: { RealLeaf: true, Alias: false },
+        html: realButton
+      },
+      {
+        case: 'opts out of shallow by component name',
+        shallow: true,
+        stubs: { RealLeaf: false },
+        html: realButton
+      },
+      {
+        case: 'keeps naming shallow stubs after the alias',
+        shallow: true,
+        stubs: {},
+        html: '<alias-stub label="one"></alias-stub>'
+      }
+    ])('$case', ({ stubs, shallow, html }) => {
+      const wrapper = mount(ScriptSetupWithAliasedChild, {
+        shallow,
+        global: { stubs }
+      })
+
+      expect(wrapper.html()).toBe(html)
+    })
+
+    it('does not match a stub with the name inferred from the file', () => {
+      // like `import LocalMotion from './Transition.vue'`: the transition
+      // stub enabled by default must not replace it
+      const Child = { __name: 'Transition', template: '<i>real</i>' }
+      const Parent = {
+        setup: () => ({ LocalMotion: Child }),
+        render: () => h(Child)
+      }
+
+      expect(mount(Parent).html()).toBe('<i>real</i>')
+    })
   })
 
   describe('transition', () => {

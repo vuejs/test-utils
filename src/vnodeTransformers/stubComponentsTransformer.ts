@@ -19,7 +19,7 @@ import {
 } from 'vue'
 import { camelize, capitalize, hyphenate } from '../utils/vueShared'
 import { matchName } from '../utils/matchName'
-import { isComponent, isFunctionalComponent } from '../utils'
+import { isComponent, isFunctionalComponent, isObjectComponent } from '../utils'
 import { unwrapLegacyVueExtendComponent } from '../utils/vueCompatSupport'
 import {
   getComponentName,
@@ -322,6 +322,17 @@ export function createStubComponentsTransformer({
       stub = resolveComponentStubByName(componentName, stubs)
       if (stub) {
         name = componentName
+      }
+    }
+
+    // Prio 4 using the name declared by the component, as `componentName` is the
+    // import name when the component is imported in script setup.
+    // The name inferred from its file (`__name`) is left out: it could match a
+    // stub enabled by default, like `transition` for a `Transition.vue` file.
+    if (stub == null && isObjectComponent(type) && type.name) {
+      stub = resolveComponentStubByName(type.name, stubs)
+      if (stub) {
+        name = type.name
       }
     }
 
