@@ -102,11 +102,19 @@ const DEFAULT_STUBS = {
   'transition-group': (type: any) => type === TransitionGroup
 }
 
+type StubbedType = ReturnType<VTUVNodeTypeTransformer>
+type ReuseStub = (
+  type: StubbedType,
+  key: Component | string | null,
+  generate: () => StubbedType
+) => StubbedType
+
 const createDefaultStub = (
   kebabTag: string,
   predicate: (type: any) => boolean,
   type: any,
-  stubs: Record<string, boolean | Component>
+  stubs: Record<string, boolean | Component>,
+  reuseStub: ReuseStub
 ) => {
   const pascalTag = kebabToPascalCase(kebabTag)
   if (predicate(type) && (pascalTag in stubs || kebabTag in stubs)) {
@@ -114,11 +122,13 @@ const createDefaultStub = (
     if (pascalTag in stubs && stubs[pascalTag] === false) return type
 
     if (stubs[kebabTag] === true || stubs[pascalTag] === true) {
-      return createStub({
-        name: kebabTag,
-        type,
-        renderStubDefaultSlot: true
-      })
+      return reuseStub(type, kebabTag, () =>
+        createStub({
+          name: kebabTag,
+          type,
+          renderStubDefaultSlot: true
+        })
+      )
     }
 
     // A custom component was provided as the stub value, e.g.
@@ -241,10 +251,37 @@ export function createStubComponentsTransformer({
     return stubKeys.get(type)
   }
 
+  // Vue remounts a component when its type changes, so parents resolving a
+  // component to the same stub must share the generated one. The key is the
+  // custom stub, or the name of a default stub.
+  const generatedStubs = new WeakMap<
+    object,
+    Map<Component | string | null, StubbedType>
+  >()
+  const reuseStub: ReuseStub = (type, key, generate) => {
+    let stubsOfType = generatedStubs.get(type)
+    if (!stubsOfType) {
+      stubsOfType = new Map()
+      generatedStubs.set(type, stubsOfType)
+    }
+    let stub = stubsOfType.get(key)
+    if (!stub) {
+      stub = generate()
+      stubsOfType.set(key, stub)
+    }
+    return stub
+  }
+
   return function componentsTransformer(type, instance) {
     for (const tag in DEFAULT_STUBS) {
       const predicate = DEFAULT_STUBS[tag as keyof typeof DEFAULT_STUBS]
-      const defaultStub = createDefaultStub(tag, predicate, type, stubs)
+      const defaultStub = createDefaultStub(
+        tag,
+        predicate,
+        type,
+        stubs,
+        reuseStub
+      )
       if (defaultStub) return defaultStub
     }
 
@@ -290,20 +327,25 @@ export function createStubComponentsTransformer({
 
     // case 2: custom implementation
     if (isComponent(stub)) {
-      const unwrappedStub = unwrapLegacyVueExtendComponent(stub)
-      const stubFn = isFunctionalComponent(unwrappedStub) ? unwrappedStub : null
+      const customStub = stub
+      return reuseStub(type, customStub, () => {
+        const unwrappedStub = unwrapLegacyVueExtendComponent(customStub)
+        const stubFn = isFunctionalComponent(unwrappedStub)
+          ? unwrappedStub
+          : null
 
-      // Edge case: stub is component, we will not render stub but instead will create
-      // a new "copy" of stub component definition, but we want user still to be able
-      // to find our component by stub definition, so we register it manually
-      registerStub({ source: type, stub })
+        // Edge case: stub is component, we will not render stub but instead will create
+        // a new "copy" of stub component definition, but we want user still to be able
+        // to find our component by stub definition, so we register it manually
+        registerStub({ source: type, stub: customStub })
 
-      const specializedStubComponent: ConcreteComponent = stubFn
-        ? (...args) => stubFn(...args)
-        : { ...unwrappedStub }
-      specializedStubComponent.props = unwrappedStub.props
+        const specializedStubComponent: ConcreteComponent = stubFn
+          ? (...args) => stubFn(...args)
+          : { ...unwrappedStub }
+        specializedStubComponent.props = unwrappedStub.props
 
-      return specializedStubComponent
+        return specializedStubComponent
+      })
     }
 
     if (stub === false) {
@@ -318,17 +360,20 @@ export function createStubComponentsTransformer({
       // Set name when using shallow without stub
       const stubName = name || registeredName || componentName
 
-      return (
-        config.plugins.createStubs?.({
-          name: stubName,
-          component: type,
-          registerStub
-        }) ??
-        createStub({
-          name: stubName,
-          type,
-          renderStubDefaultSlot
-        })
+      return reuseStub(
+        type,
+        stubName,
+        () =>
+          config.plugins.createStubs?.({
+            name: stubName,
+            component: type,
+            registerStub
+          }) ??
+          createStub({
+            name: stubName,
+            type,
+            renderStubDefaultSlot
+          })
       )
     }
 

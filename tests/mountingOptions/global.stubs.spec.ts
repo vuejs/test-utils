@@ -849,6 +849,75 @@ describe('mounting options: stubs', () => {
     expect(wrapper.html()).toBe('<span>MyComponentKey stubbed</span>')
   })
 
+  it('resolves the stub of a component for each parent rendering it', () => {
+    const Leaf = { name: 'Leaf', template: '<button>real</button>' }
+    // exposes the component under a different name in each instance
+    const SetupParent = defineComponent({
+      props: { name: { type: String, required: true } },
+      setup: props => ({ [props.name]: Leaf }),
+      render: () => h(Leaf)
+    })
+    const RealParent = { components: { Real: Leaf }, template: '<Real />' }
+
+    const wrapper = mount(
+      {
+        render: () => [
+          h(SetupParent, { name: 'Stubbed' }),
+          h(SetupParent, { name: 'Custom' }),
+          h(RealParent)
+        ]
+      },
+      {
+        global: {
+          stubs: {
+            Stubbed: true,
+            Custom: { template: '<span>custom</span>' },
+            Real: false,
+            Leaf: true
+          }
+        }
+      }
+    )
+
+    expect(wrapper.html()).toBe(
+      '<stubbed-stub></stubbed-stub>\n' +
+        '<span>custom</span>\n' +
+        '<button>real</button>'
+    )
+  })
+
+  it.each<{ case: string; stubs: Record<string, any> }>([
+    { case: 'a default stub', stubs: { Child: true } },
+    { case: 'a custom stub', stubs: { Child: { template: '<i />' } } },
+    { case: 'a stubbed directive', stubs: { vFoo: true } }
+  ])(
+    'does not remount a component with $case when another parent renders it',
+    async ({ stubs }) => {
+      const Child = defineComponent({
+        name: 'Child',
+        directives: { foo: {} },
+        template: '<b v-foo />'
+      })
+      const Outlet = defineComponent({
+        render() {
+          return h('div', [this.$slots.default?.()[0] ?? h(Child)])
+        }
+      })
+      const Parent = defineComponent({
+        props: { fill: Boolean },
+        render() {
+          return h(Outlet, null, this.fill ? { default: () => h(Child) } : {})
+        }
+      })
+
+      const wrapper = mount(Parent, { global: { stubs } })
+      const element = wrapper.findComponent(Child).element
+      await wrapper.setProps({ fill: true })
+
+      expect(wrapper.findComponent(Child).element).toBe(element)
+    }
+  )
+
   it('stubs a component by the key it is globally registered with', () => {
     const TestComponent = defineComponent({
       template: '<div><n-button /><NButton /><n-icon /><nTag /></div>'
@@ -1317,6 +1386,29 @@ describe('mounting options: stubs', () => {
       })
 
       expect(wrapper.classes()).toContain('DirectiveStubAdded')
+    })
+
+    it('updates a root component with a stubbed directive in place', async () => {
+      const mounted = vi.fn<() => void>()
+      const Component = defineComponent({
+        directives: { MyDirective },
+        props: { msg: String },
+        mounted,
+        template: '<div v-my-directive>{{ msg }}</div>'
+      })
+
+      const wrapper = mount(Component, {
+        props: { msg: 'one' },
+        global: {
+          stubs: {
+            vMyDirective: MyDirectiveStub
+          }
+        }
+      })
+      await wrapper.setProps({ msg: 'two' })
+
+      expect(wrapper.html()).toBe('<div class="DirectiveStubAdded">two</div>')
+      expect(mounted).toHaveBeenCalledTimes(1)
     })
 
     it('stubs directive as noop when true passed as value', () => {

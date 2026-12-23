@@ -71,27 +71,24 @@ export const isRootComponent = (
   )
 
 export const createVNodeTransformer = ({
-  rootComponents,
   transformers
 }: {
-  rootComponents: RootComponents
   transformers: VTUVNodeTypeTransformer[]
 }): VNodeArgsTransformerFn => {
-  const transformationCache: WeakMap<
-    VNodeTransformerInputComponentType,
-    VNodeTransformerInputComponentType
-  > = new WeakMap()
-
-  // Types the transformers left untouched, keyed by the instance that rendered
-  // them. Deciding whether a type gets stubbed requires resolving its name,
-  // which scans the rendering instance's component registry and its
-  // `setupState` -- costly under `<script setup>`, where every binding lands in
-  // `setupState`. That result only depends on the rendering instance, so the
-  // negative one is cached too instead of being recomputed on every re-render.
+  // Transformed types, keyed by the instance that rendered them. The same
+  // component can be stubbed differently in each parent, as its name depends on
+  // how the parent registers or imports it.
+  // Types the transformers left untouched are cached as well: resolving the name
+  // of a type scans the component registry and `setupState` of the rendering
+  // instance, and the `setupState` of its parent -- costly when a
+  // `<script setup>` component exposes all its bindings there.
   // See https://github.com/vuejs/test-utils/issues/2986
-  const untransformedCache: WeakMap<
+  const transformationCache: WeakMap<
     NonNullable<InstanceArgsType>,
-    WeakSet<VNodeTransformerInputComponentType & object>
+    WeakMap<
+      VNodeTransformerInputComponentType,
+      VNodeTransformerInputComponentType
+    >
   > = new WeakMap()
 
   return (args: VNodeTransformerArgsType, instance: InstanceArgsType) => {
@@ -103,19 +100,15 @@ export const createVNodeTransformer = ({
 
     const componentType: VNodeTransformerInputComponentType = originalType
 
-    const cachedTransformation = transformationCache.get(originalType)
+    const cachedTransformation =
+      instance && transformationCache.get(instance)?.get(componentType)
     if (
       cachedTransformation &&
-      // Don't use cache for root component, as it could use stubbed recursive component
-      !isRootComponent(rootComponents, componentType, instance) &&
-      !isTeleport(originalType) &&
-      !isKeepAlive(originalType)
+      // A stubbed Teleport/KeepAlive also needs its children transformed below
+      (cachedTransformation === originalType ||
+        (!isTeleport(originalType) && !isKeepAlive(originalType)))
     ) {
       return [cachedTransformation, props, children, ...restVNodeArgs]
-    }
-
-    if (instance && untransformedCache.get(instance)?.has(componentType)) {
-      return [originalType, props, children, ...restVNodeArgs]
     }
 
     const transformedType = transformers.reduce(
@@ -123,9 +116,16 @@ export const createVNodeTransformer = ({
       componentType
     )
 
-    if (originalType !== transformedType) {
-      transformationCache.set(originalType, transformedType)
+    if (instance) {
+      let transformations = transformationCache.get(instance)
+      if (!transformations) {
+        transformations = new WeakMap()
+        transformationCache.set(instance, transformations)
+      }
+      transformations.set(componentType, transformedType)
+    }
 
+    if (originalType !== transformedType) {
       registerStub({ source: originalType, stub: transformedType })
       // https://github.com/vuejs/test-utils/issues/1829 & https://github.com/vuejs/test-utils/issues/1888
       // Teleport/KeepAlive should return child nodes as a function
@@ -143,13 +143,6 @@ export const createVNodeTransformer = ({
             : () => children
         return [transformedType, props, slots, -2 /* BAIL */, ...rest]
       }
-    } else if (instance) {
-      let untransformed = untransformedCache.get(instance)
-      if (!untransformed) {
-        untransformed = new WeakSet()
-        untransformedCache.set(instance, untransformed)
-      }
-      untransformed.add(componentType)
     }
     return [transformedType, props, children, ...restVNodeArgs]
   }
