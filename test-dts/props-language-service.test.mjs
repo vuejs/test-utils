@@ -10,9 +10,13 @@ const source = `
 import { mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
-const wrapper = mount(defineComponent({ props: { title: String, count: Number } }))
+const wrapper = mount(defineComponent({
+  props: { title: String, count: Number, modelValue: String },
+  emits: ['update:title', 'update:modelValue', 'save']
+}))
 wrapper.props('')
 wrapper.props('titel')
+wrapper.setValue('new value', '')
 `
 
 const service = ts.createLanguageService({
@@ -57,4 +61,16 @@ test('props() names the valid keys in the primary typo diagnostic', () => {
     typeof messageText === 'string' ? messageText : messageText.messageText
   assert.match(message, /"title"/)
   assert.match(message, /"count"/)
+})
+
+test('setValue() suggests model names from update events', () => {
+  const call = "setValue('new value', '"
+  const cursor = source.indexOf(call) + call.length
+  const completions = service.getCompletionsAtPosition(fixture, cursor, {})
+  const names = completions?.entries.map(entry => entry.name) ?? []
+
+  assert.ok(names.includes('title'), 'expected title in model completions')
+  assert.ok(names.includes('modelValue'), 'expected modelValue in completions')
+  assert.ok(!names.includes('count'), 'count has no update event')
+  assert.ok(!names.includes('save'), 'save is not an update event')
 })

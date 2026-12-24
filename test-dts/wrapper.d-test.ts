@@ -137,6 +137,12 @@ const FnEmitsComp = defineComponent(
 const fnEmitsWrapper = mount(FnEmitsComp, { props: { msg: '' } })
 expectType<[number][] | undefined>(fnEmitsWrapper.emitted('change'))
 
+// setValue still accepts omitted, undeclared, and dynamic model names.
+declare const dynamicModel: string
+expectType<Promise<void>>(sfcWrapper.setValue('value'))
+expectType<Promise<void>>(sfcWrapper.setValue('value', 'other'))
+expectType<Promise<void>>(sfcWrapper.setValue('value', dynamicModel))
+
 // emit
 expectType<Promise<void>>(emittedWrapper.emit('change', 'value'))
 emittedWrapper.emit('select', 1, 'label')
