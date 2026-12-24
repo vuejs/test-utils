@@ -36,6 +36,7 @@ import {
   mergeGlobalProperties
 } from './utils'
 import { processSlot } from './utils/compileSlots'
+import { camelize, capitalize } from './utils/vueShared'
 import { attachEmitListener } from './emit'
 import { registerStub, rendersVapor } from './stubs'
 import {
@@ -226,6 +227,13 @@ function createVaporInstance(
     )
   }
   configureApp(app, { ...global, mixins: [], stubs: {} })
+
+  // Unresolved template components become plain elements before the hook runs.
+  // Vue tries PascalCase last, so placeholders don't shadow other spellings.
+  for (const [name, stub] of Object.entries(stubs)) {
+    const key = capitalize(camelize(name))
+    if (stub && !app.component(key)) app.component(key, { name })
+  }
   return { app, props, componentRef: null }
 }
 

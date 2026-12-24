@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Vue from 'vue'
 import { type Plugin, Transition, TransitionGroup, h } from 'vue'
 import {
+  RouterLinkStub,
   VaporWrapper,
   config,
   enableAutoUnmount,
@@ -10,11 +11,13 @@ import {
   shallowMount
 } from '../../src'
 import Greeting from './Greeting.vue'
+import PascalCaseNav from './PascalCaseNav.vue'
 import StaticTeleported from './StaticTeleported.vue'
 import StubAliasParent from './StubAliasParent.vue'
 import StubbedChild from './StubbedChild.vue'
 import StubLocalOwner from './StubLocalOwner.vue'
 import StubParent from './StubParent.vue'
+import UnregisteredNav from './UnregisteredNav.vue'
 
 // Keep Vue 3.5 type checks working without importing a 3.6-only export by name.
 const interop = (Vue as unknown as { vaporInteropPlugin: Plugin })
@@ -24,6 +27,88 @@ const defineVaporAsyncComponent = Reflect.get(Vue, 'defineVaporAsyncComponent')
 describe('Vapor stubs', () => {
   enableAutoUnmount(afterEach)
   afterEach(() => vi.restoreAllMocks())
+
+  test.each([
+    {
+      stubs: ['router-link'],
+      html: '<router-link-stub to="/x"></router-link-stub>',
+      plugins: []
+    },
+    {
+      stubs: { RouterLink: RouterLinkStub },
+      html: '<a>Go</a>',
+      plugins: [interop]
+    }
+  ])('resolves an unregistered link to $html', ({ stubs, html, plugins }) => {
+    const vdomWarn = vi.fn<(message: string) => void>()
+    const vdom = mount(
+      { template: '<nav><router-link to="/x">Go</router-link></nav>' },
+      {
+        global: { stubs, config: { warnHandler: vdomWarn } }
+      }
+    )
+    expect(vdom.html({ raw: true })).toBe(`<nav>${html}</nav>`)
+    expect(vdomWarn).not.toHaveBeenCalled()
+
+    const vaporWarn = vi.fn<(message: string) => void>()
+    const vapor = mount(UnregisteredNav, {
+      experimentalVapor: true,
+      global: { stubs, plugins, config: { warnHandler: vaporWarn } }
+    })
+    expect(vapor.html({ raw: true })).toBe(`<nav>${html}</nav>`)
+    expect(vaporWarn).not.toHaveBeenCalled()
+  })
+
+  test('does not register a placeholder for an opted-out stub', () => {
+    const optedOutWarn = vi.fn<(message: string) => void>()
+    const optedOut = shallowMount(UnregisteredNav, {
+      experimentalVapor: true,
+      global: {
+        stubs: { RouterLink: false },
+        config: { warnHandler: optedOutWarn }
+      }
+    })
+    expect(optedOut.get('router-link').text()).toBe('Go')
+    expect(optedOutWarn.mock.calls.map(([message]) => message)).toEqual([
+      expect.stringContaining('Failed to resolve component: router-link')
+    ])
+  })
+
+  test('stubs the registered link instead of shadowing its PascalCase alias', () => {
+    const RegisteredLink = { render: () => h('strong', 'registered') }
+    const wrapper = mount(UnregisteredNav, {
+      experimentalVapor: true,
+      global: {
+        plugins: [
+          app => {
+            app.component('RouterLink', RegisteredLink)
+          }
+        ],
+        stubs: ['router-link']
+      }
+    })
+
+    expect(wrapper.getComponent(RegisteredLink).element).toBe(
+      wrapper.get('router-link-stub').element
+    )
+  })
+
+  test('resolves a PascalCase stub without shadowing a kebab-case registration', () => {
+    const RegisteredLink = { render: () => h('strong', 'registered') }
+    const warnHandler = vi.fn<(message: string) => void>()
+    const wrapper = mount(PascalCaseNav, {
+      experimentalVapor: true,
+      global: {
+        components: { 'router-link': RegisteredLink },
+        stubs: ['router-link'],
+        config: { warnHandler }
+      }
+    })
+
+    expect(wrapper.find('router-link-stub[to="/x"]').exists()).toBe(true)
+    expect(wrapper.getComponent(RegisteredLink).attributes('to')).toBe('/y')
+    expect(warnHandler).not.toHaveBeenCalled()
+  })
 
   test('keeps resolved async Vapor children synchronous in unstubbed VDOM mounts', async () => {
     const Bridge = defineVaporAsyncComponent(async () => StubbedChild)
