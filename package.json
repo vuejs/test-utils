@@ -38,7 +38,7 @@
     "test:coverage": "vitest --project jsdom --coverage",
     "test:watch": "vitest --project jsdom --watch",
     "test:build": "vitest --project jsdom --mode test-build",
-    "tsd": "vue-tsc --noEmit -p test-dts/tsconfig.tsd.json",
+    "tsd": "vue-tsc --noEmit -p test-dts/tsconfig.tsd.json && node --test test-dts/props-language-service.test.mjs",
     "tsc:docs": "vue-tsc -p docs/.vitepress/tsconfig.vitepress.json",
     "build": "rolldown -c rolldown.config.ts && tsc -p tsconfig.build.json",
     "prepare": "pnpm run build",
