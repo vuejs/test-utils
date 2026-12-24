@@ -98,11 +98,14 @@ const shouldShowDropdown = ref(false)
 
 `isVisible()` 提供了检查隐藏元素的能力。具体来说，`isVisible()` 会检查：
 
-- 元素或其祖先元素是否具有 `display: none`、`visibility: hidden` 或 `opacity: 0` 样式
+- 元素或其祖先元素是否具有 `display: none` 或 `opacity: 0` 样式
+- 元素的 `visibility` 属性的计算值是否为 `hidden` 或 `collapse`
 - 元素或其祖先是否位于折叠的 `<details>` 标签内
 - 元素本身或其祖先元素是否有 `hidden` attribute
 
 在以上任一情况下，`isVisible()` 都会返回 false。
+
+子元素可以通过设置 `visibility: visible` 覆盖从祖先元素继承的 `visibility: hidden`。如果任一祖先元素设置了 `display: none` 或 `opacity: 0`，子元素仍然不可见。
 
 ::: warning
 `isVisible()` 只有在通过 `attachTo` 将 wrapper 挂载到 DOM 时才能正常工作。这在使用 **happy-dom** 作为测试环境时尤为重要。若不使用 `attachTo`，由 CSS 控制的可见性（如 `v-show`）可能无法被正确检测。请参阅 `isVisible()` 的 API 文档 获取完整示例。
