@@ -1,5 +1,6 @@
 import { isComponent, isObject } from '../utils'
 import { registerStub } from '../stubs'
+import * as Vue from 'vue'
 import { getCurrentInstance, transformVNodeArgs } from 'vue'
 import type { App, Component, ConcreteComponent } from 'vue'
 
@@ -33,13 +34,23 @@ const appTransformers = new WeakMap<App, VNodeArgsTransformerFn>()
 let lastTransformer: VNodeArgsTransformerFn | undefined
 const dispatchVNodeTransformer: VNodeArgsTransformerFn = (args, instance) => {
   // vnodes created in `setup` have no rendering instance
-  const owner = instance ?? getCurrentInstance()
+  const vdomOwner = instance ?? getCurrentInstance()
+  // Vapor render effects set Vue's live currentInstance, which
+  // getCurrentInstance() excludes. Vue 3.5 doesn't export this binding.
+  const current = vdomOwner
+    ? undefined
+    : (Reflect.get(Vue, 'currentInstance') as
+        | (NonNullable<InstanceArgsType> & { vapor?: boolean })
+        | null
+        | undefined)
+  const vaporOwner = current?.vapor ? current : null
+  const owner = vdomOwner ?? vaporOwner
   // vnodes created outside of any component (event handlers, async callbacks)
   // still go through the transformer of the last mounted wrapper
   const transformer = owner
     ? owner.appContext.app && appTransformers.get(owner.appContext.app)
     : lastTransformer
-  return transformer ? transformer(args, instance) : args
+  return transformer ? transformer(args, instance ?? vaporOwner) : args
 }
 
 export const installVNodeTransformer = (

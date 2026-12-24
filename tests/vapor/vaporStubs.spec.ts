@@ -10,6 +10,7 @@ import {
   mount,
   shallowMount
 } from '../../src'
+import Card from './Card.vue'
 import Greeting from './Greeting.vue'
 import PascalCaseNav from './PascalCaseNav.vue'
 import StaticTeleported from './StaticTeleported.vue'
@@ -17,6 +18,7 @@ import StubAliasParent from './StubAliasParent.vue'
 import StubbedChild from './StubbedChild.vue'
 import StubLocalOwner from './StubLocalOwner.vue'
 import StubParent from './StubParent.vue'
+import StubRenderCell from './StubRenderCell.vue'
 import UnregisteredNav from './UnregisteredNav.vue'
 
 // Keep Vue 3.5 type checks working without importing a 3.6-only export by name.
@@ -155,6 +157,102 @@ describe('Vapor stubs', () => {
     expect(wrapper.getComponent(StubbedChild).attributes('name')).toBe('Ada')
     expect(wrapper.find('strong').exists()).toBe(false)
     expect(childSetup).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    { native: true, stubbedLast: false },
+    { native: true, stubbedLast: true },
+    { native: false, stubbedLast: false },
+    { native: false, stubbedLast: true }
+  ])(
+    'uses the owning app for a Vapor render callback (native: $native, stubbed mount last: $stubbedLast)',
+    async ({ native, stubbedLast }) => {
+      const childSetup = vi.fn<(row?: string) => void>()
+      const Child = {
+        name: 'CellChild',
+        props: { row: String },
+        setup({ row }: { row?: string }) {
+          childSetup(row)
+          return () => h('strong', row)
+        }
+      }
+      const renderCell = (row: string) => h(Child, { key: row, row })
+      const VdomParent = {
+        props: { row: String },
+        render({ row }: { row: string }) {
+          return h(StubRenderCell, { row, renderCell })
+        }
+      }
+      const mountCell = (stub: boolean) => {
+        const row = stub ? 'stubbed' : 'live'
+        const global = { plugins: [interop], stubs: { CellChild: stub } }
+        return native
+          ? mount(StubRenderCell, {
+              experimentalVapor: true,
+              props: { row, renderCell },
+              global
+            })
+          : mount(VdomParent, { props: { row }, global })
+      }
+      // Keep both apps live and reverse their creation order to catch a
+      // dispatcher that uses the most recent mount's stubs for both apps.
+      const first = mountCell(!stubbedLast)
+      const last = mountCell(stubbedLast)
+      const [stubbed, live] = stubbedLast ? [last, first] : [first, last]
+
+      expect({
+        stub: stubbed.find('cell-child-stub').exists(),
+        real: stubbed.find('strong').exists(),
+        setupRows: childSetup.mock.calls.flat().sort()
+      }).toEqual({ stub: true, real: false, setupRows: ['live'] })
+      expect(live.get('strong').text()).toBe('live')
+
+      // Changing the VNode key forces a remount, so the setup spy checks
+      // that app-local stubbing still holds after the initial render.
+      await stubbed.setProps({ row: 'stubbed again' })
+      await live.setProps({ row: 'live again' })
+      expect(stubbed.get('cell-child-stub').attributes('row')).toBe(
+        'stubbed again'
+      )
+      expect(live.get('strong').text()).toBe('live again')
+      expect(childSetup.mock.calls).toEqual([['live'], ['live again']])
+    }
+  )
+
+  test('stubs a VNode created during Vapor setup', () => {
+    const childSetup = vi.fn<() => () => ReturnType<typeof h>>(
+      () => () => h('strong', 'real child')
+    )
+    const Child = { name: 'CellChild', setup: childSetup }
+    const wrapper = mount(StubRenderCell, {
+      experimentalVapor: true,
+      props: {
+        row: 'setup row',
+        renderCell: row => h(Child, { row }),
+        createInSetup: true
+      },
+      global: { plugins: [interop], stubs: { CellChild: true } }
+    })
+
+    expect(wrapper.get('cell-child-stub').attributes('row')).toBe('setup row')
+    expect(childSetup).not.toHaveBeenCalled()
+  })
+
+  test('uses the VDOM slot author to resolve a local stub alias inside Vapor', () => {
+    const SlotChild = { render: () => h('strong', 'real slot child') }
+    const wrapper = mount(
+      {
+        components: { Card, LocalAlias: SlotChild },
+        template: '<Card><LocalAlias row="slot" /></Card>'
+      },
+      { global: { plugins: [interop], stubs: { LocalAlias: true } } }
+    )
+
+    // The Vapor outlet has no LocalAlias registration; the VDOM author does.
+    expect(wrapper.get('section > local-alias-stub').attributes('row')).toBe(
+      'slot'
+    )
+    expect(wrapper.find('strong').exists()).toBe(false)
   })
 
   describe('Vapor component transform', () => {
