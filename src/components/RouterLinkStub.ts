@@ -1,4 +1,4 @@
-import { computed, defineComponent, h } from 'vue'
+import { defineComponent, h } from 'vue'
 
 // match return type of router.resolve: RouteLocation & { href: string }
 const defaultRoute = {
@@ -32,13 +32,13 @@ export const RouterLinkStub = defineComponent({
   },
 
   render() {
-    const route = computed(() => defaultRoute)
-    // mock reasonable return values to mimic vue-router's useLink
+    // mock reasonable slot props to mimic vue-router's RouterLink,
+    // which unwraps the refs returned by useLink
     const children = this.$slots?.default?.({
-      route,
-      href: computed(() => route.value.href),
-      isActive: computed(() => false),
-      isExactActive: computed(() => false),
+      route: defaultRoute,
+      href: defaultRoute.href,
+      isActive: false,
+      isExactActive: false,
       navigate: async () => {}
     })
     return this.custom ? children : h('a', undefined, children)

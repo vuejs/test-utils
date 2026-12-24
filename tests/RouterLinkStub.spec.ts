@@ -32,10 +32,28 @@ describe('RouterLinkStub', () => {
     })
     const slotVM = wrapper.findComponent(SlotReceiver).vm
 
-    expect(slotVM.route.value).toBeInstanceOf(Object)
-    expect(typeof slotVM.href.value).toBe('string')
-    expect(typeof slotVM.isActive.value).toBe('boolean')
-    expect(typeof slotVM.isExactActive.value).toBe('boolean')
+    expect(slotVM.route).toBeInstanceOf(Object)
+    expect(typeof slotVM.href).toBe('string')
+    expect(typeof slotVM.isActive).toBe('boolean')
+    expect(typeof slotVM.isExactActive).toBe('boolean')
     expect(slotVM.navigate).toBeInstanceOf(Function)
+  })
+
+  it('passes unwrapped slot props', () => {
+    const component = defineComponent({
+      template: `
+        <RouterLink to="/about" custom v-slot="{ route, href, isActive, isExactActive }">
+          <a
+            :href="href"
+            :class="{ active: isActive }"
+            :aria-current="isExactActive ? 'page' : undefined"
+          >{{ route.fullPath }}</a>
+        </RouterLink>`
+    })
+    const wrapper = mount(component, {
+      global: { stubs: { RouterLink: RouterLinkStub } }
+    })
+
+    expect(wrapper.html()).toBe('<a href="/" class="">/</a>')
   })
 })
