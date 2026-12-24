@@ -156,6 +156,26 @@ describe('setValue', () => {
       expect(wrapper.vm.type).toEqual({ id: 2, name: 'Sith' })
     })
 
+    it('uses Set membership for multiselect options with distinct types', async () => {
+      const wrapper = mount(
+        defineComponent({
+          data: () => ({ ids: new Set<string | number>() }),
+          template: `
+          <select v-model="ids" multiple>
+            <option :value="1">Number</option>
+            <option value="1">String</option>
+            <option value="[object Set]">Other</option>
+          </select>`
+        })
+      )
+      const select = wrapper.find('select')
+      await select.setValue(new Set([1]))
+      expect([...wrapper.vm.ids]).toEqual([1])
+
+      await select.setValue(new Set())
+      expect(wrapper.vm.ids.size).toBe(0)
+    })
+
     it('sets multiselect options bound to numbers', async () => {
       const Comp = defineComponent({
         data: () => ({ ids: [] as number[] }),

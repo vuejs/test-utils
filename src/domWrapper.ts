@@ -134,7 +134,10 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
       const selectElement = element as unknown as HTMLSelectElement
       selectOptions(selectElement, value)
       // no option matches: compare with the option strings, as before
-      if (selectElement.selectedIndex === -1) {
+      if (
+        selectElement.selectedIndex === -1 &&
+        !(selectElement.multiple && value instanceof Set)
+      ) {
         if (Array.isArray(value)) {
           for (const option of selectElement.options) {
             option.selected = value.includes(option.value)
@@ -194,8 +197,13 @@ function selectOptions(select: HTMLSelectElement, value: unknown) {
     )
     return
   }
-  const values =
-    Array.isArray(value) || value instanceof Set ? Array.from(value) : [value]
+  if (value instanceof Set) {
+    for (const option of options) {
+      option.selected = value.has(getValue(option))
+    }
+    return
+  }
+  const values = Array.isArray(value) ? value : [value]
   for (const option of options) {
     // an option also matches by its string value, as before
     option.selected = values.some(
