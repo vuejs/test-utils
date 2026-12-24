@@ -59,7 +59,7 @@ export function isNameSelector(
   return keys.length === 1 && keys[0] === 'name'
 }
 
-function componentOrderNode(child: ObservedChild): Node | undefined {
+export function componentOrderNode(child: ObservedChild): Node | undefined {
   // Use the start of the rendered block. An empty conditional can still have
   // a DOM anchor that marks where it belongs among its siblings.
   if (isVaporInstance(child)) return getVaporRootNodes(child)[0]

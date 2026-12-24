@@ -245,11 +245,7 @@ export default abstract class BaseWrapper<
 
     // rank the candidates before wrapping one of them: a component rendered
     // from the selector wins over the root, which wins over others sharing its name
-    const candidates = find(
-      currentComponent.subTree,
-      selector,
-      currentComponent.parent as ObservedChild | null
-    )
+    const candidates = find(currentComponent, selector)
     const ranked = [
       ...candidates.filter(c => matchesInstanceDefinition(c, selector)),
       ...(rootComponent ? [rootComponent] : []),
@@ -310,11 +306,7 @@ export default abstract class BaseWrapper<
       )
     }
 
-    return find(
-      currentComponent.subTree,
-      selector,
-      currentComponent.parent as ObservedChild | null
-    ).flatMap(component => {
+    return find(currentComponent, selector).flatMap(component => {
       const wrapper = wrapComponent(component)
       return this.ownsComponent(component, wrapper, selector) ? [wrapper] : []
     })

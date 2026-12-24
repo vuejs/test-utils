@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi
+} from 'vitest'
 import * as Vue from 'vue'
 import {
   type App,
@@ -18,6 +26,7 @@ import {
   flushPromises,
   mount
 } from '../../src'
+import { getObservedChildren } from '../../src/emit'
 import { getVaporRootNodes } from '../../src/utils/getRootNodes'
 import Async from './Async.vue'
 import Card from './Card.vue'
@@ -33,6 +42,8 @@ import StubParent from './StubParent.vue'
 import StubbedChild from './StubbedChild.vue'
 import Teleported from './Teleported.vue'
 import Unexposed from './Unexposed.vue'
+import Item from './AnonymousVapor.vue'
+import VaporSlotInVdom from './VaporSlotInVdom.vue'
 
 // Keep Vue 3.5 type checks working without importing a 3.6-only export by name.
 const interop = (Vue as unknown as { vaporInteropPlugin: Plugin })
@@ -72,6 +83,140 @@ describe('Vapor interop', () => {
         expect(warn).not.toHaveBeenCalled()
       }
     )
+  })
+
+  describe('Vapor slots in VDOM components', () => {
+    const Dialog = defineComponent({
+      setup:
+        (_, { slots }) =>
+        () =>
+          h('dialog', [...(slots.default?.() ?? []), h('footer', [h(Item)])])
+    })
+
+    function mountForwardedSlotList() {
+      const List = defineComponent({
+        setup:
+          (_, { slots }) =>
+          () =>
+            h(
+              'article',
+              Array.from({ length: 8 }, () => h(Dialog, null, slots))
+            )
+      })
+      const page = mount(VaporSlotInVdom, {
+        experimentalVapor: true,
+        global: { plugins: [interop], components: { Bridge: List } }
+      })
+      const list = page.getComponent(List)
+      assert(list instanceof VueWrapper)
+      return list
+    }
+
+    test('finds all items across forwarded slot consumers', () => {
+      expect(mountForwardedSlotList().findAllComponents(Item)).toHaveLength(24)
+    })
+
+    // Only source-mode mounts populate the index imported by this test.
+    test.runIf(__USE_BUILD__)(
+      'scans the index once across forwarded slot consumers',
+      () => {
+        const list = mountForwardedSlotList()
+        const index = getObservedChildren(list.vm.$.appContext.app)
+        assert(index)
+        const scans = vi.spyOn(index, 'values')
+
+        list.findAllComponents(Item)
+        expect(scans).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    test('finds slot components within both the VDOM consumer and the queried element', () => {
+      const page = mount(VaporSlotInVdom, {
+        experimentalVapor: true,
+        global: { plugins: [interop], components: { Bridge: Dialog } }
+      })
+      const dialog = page.getComponent(Dialog)
+      assert(dialog instanceof VueWrapper)
+      const paragraph = page.get('p')
+      const first = dialog.get('dialog > span').element
+      const second = paragraph.get('span').element
+      const own = dialog.get('footer span').element
+      const outside = page.get('aside span').element
+
+      expect(page.findAllComponents(Item).map(item => item.element)).toEqual([
+        first,
+        second,
+        own,
+        outside
+      ])
+      expect.soft(dialog.findComponent(Item).exists()).toBe(true)
+      expect
+        .soft(dialog.findAllComponents(Item).map(item => item.element))
+        .toEqual([first, second, own])
+      const nested = paragraph.findComponent(Item)
+      expect.soft(nested.exists() && nested.element).toBe(second)
+      expect(
+        paragraph.findAllComponents(Item).map(item => item.element)
+      ).toEqual([second])
+    })
+
+    test('follows the slot consumer across Teleport without including foreign content', async () => {
+      const host = document.body.appendChild(document.createElement('div'))
+      const target = document.body.appendChild(document.createElement('div'))
+      target.id = 'vapor-slot-destination'
+      try {
+        const page = mount(VaporSlotInVdom, {
+          experimentalVapor: true,
+          attachTo: host,
+          props: { teleport: true },
+          global: { plugins: [interop], components: { Bridge: Dialog } }
+        })
+        await Vue.nextTick()
+        const dialog = page.getComponent(Dialog)
+        assert(dialog instanceof VueWrapper)
+        const paragraph = dialog.get('p')
+        const [inside, foreign] = paragraph.findAll('span')
+        const teleported = target.querySelector('span')
+        expect(foreign).toBeDefined()
+        expect(teleported).not.toBeNull()
+
+        const items = dialog.findAllComponents(Item).map(item => item.element)
+        expect(items).toHaveLength(4)
+        expect(items[0]).toBe(dialog.get('dialog > span').element)
+        expect(items[1]).toBe(teleported)
+        expect(items[2]).toBe(inside!.element)
+        expect(items[3]).toBe(dialog.get('footer span').element)
+        const scoped = paragraph.findAllComponents(Item)
+        expect(scoped).toHaveLength(1)
+        expect(scoped[0]!.element).toBe(inside!.element)
+      } finally {
+        host.remove()
+        target.remove()
+      }
+    })
+
+    test('serializes only the Vapor slot when it is the VDOM component root', () => {
+      const Provider = defineComponent({
+        setup:
+          (_, { slots }) =>
+          () =>
+            slots.default?.()
+      })
+      const page = mount(VaporSlotInVdom, {
+        experimentalVapor: true,
+        global: { plugins: [interop], components: { Bridge: Provider } }
+      })
+      const provider = page.getComponent(Provider)
+      assert(provider instanceof VueWrapper)
+
+      expect(provider.html({ raw: true })).toBe(
+        '<span>anonymous Vapor</span><!--if--><p id="vapor-slot-target"><span>anonymous Vapor</span></p>'
+      )
+      expect.soft(provider.text()).toBe('anonymous Vaporanonymous Vapor')
+      expect(
+        provider.findAllComponents(Item).map(item => item.element)
+      ).toEqual([page.get('main > span').element, page.get('p span').element])
+    })
   })
 
   describe('Vapor children of VDOM parents', () => {

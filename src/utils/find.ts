@@ -23,10 +23,15 @@ import {
 import type { FindAllComponentsSelector } from '../types'
 import { isComponent } from '../utils'
 import { matchName } from './matchName'
-import { getVaporRootNodes, isVaporInstance } from './getRootNodes'
+import {
+  getVaporRootNodes,
+  getVaporSlotBlock,
+  isVaporInstance
+} from './getRootNodes'
 import { isElement } from './isElement'
 import {
   type ComponentMatch,
+  componentOrderNode,
   isDiscoverable,
   isNameSelector,
   orderComponentMatches
@@ -350,23 +355,28 @@ export function findIndexedComponents(
   return orderComponentMatches(matches, tree, firstOnly)
 }
 
-// Index each live match under every Vapor ancestor, checking each match's
-// ancestor chain once rather than once per Vapor boundary.
-function groupByVaporAncestor(
-  children: Iterable<ObservedChild>,
+// The same index serves Vapor boundaries and VDOM consumers of Vapor slots.
+// Match each child once and group by ancestry rather than by DOM containment.
+function groupByAncestor(
+  index: ReadonlyMap<number, ObservedChild> | undefined,
   selector: FindAllComponentsSelector,
   bound: ObservedChild | null
 ) {
   const groups = new Map<ObservedChild, ComponentMatch[]>()
-  for (const child of children) {
-    const match = matchInstance(child, selector, bound)
+  for (const child of index?.values() ?? []) {
+    const match = matchInstance(
+      child,
+      selector,
+      bound,
+      ancestor =>
+        !isVaporInstance(ancestor) || index?.get(ancestor.uid) === ancestor
+    )
     if (!match || !isDiscoverable(child)) continue
     for (
       let parent = child.parent as ObservedChild | null;
       parent;
       parent = parent.parent as ObservedChild | null
     ) {
-      if (!isVaporInstance(parent)) continue
       const group = groups.get(parent)
       if (group) group.push(match)
       else groups.set(parent, [match])
@@ -389,18 +399,19 @@ function groupByVaporAncestor(
 // Without DevTools there is no index: 2 and 3 are not found.
 // Definition, name and CSS selectors all work this way. Ref selectors read the
 // owner's refs instead (see findVaporRefTarget).
-// `bound` is the parent of the component the lookup starts from: CSS root
-// sharing only counts ancestors inside the lookup (see matchingRoots).
 export function find(
-  root: VNode,
-  selector: FindAllComponentsSelector,
-  bound: ObservedChild | null = null
+  owner: ComponentInternalInstance,
+  selector: FindAllComponentsSelector
 ): ObservedChild[] {
+  // CSS root sharing only counts ancestors inside the lookup.
+  const bound = owner.parent as ObservedChild | null
   const crossesVapor = typeof selector === 'string' || !('ref' in selector)
   const matching = new Set<ObservedChild>()
   // Vapor boundaries share one app index; group it at most once per lookup.
   let indexedMatches: Map<ObservedChild, ComponentMatch[]> | undefined
-  const nodes: VNode[] = [root]
+  const slotMatches = new Map<ComponentInternalInstance, Set<ComponentMatch>>()
+  const app = owner.appContext.app
+  const nodes: VNode[] = [owner.subTree]
   while (nodes.length) {
     const node = nodes.shift()!
     // Vue types the interop instance as a VDOM one.
@@ -417,6 +428,52 @@ export function find(
       const { activeBranch } = node.suspense
       aggregateChildren(nodes, [activeBranch])
     }
+    const slot = crossesVapor ? getVaporSlotBlock(node) : undefined
+    const consumer = slot?.renderInstance
+    if (consumer) {
+      indexedMatches ??= groupByAncestor(
+        getObservedChildren(app),
+        selector,
+        bound
+      )
+      let pending = slotMatches.get(consumer)
+      if (!pending) {
+        pending = new Set(indexedMatches.get(consumer))
+        slotMatches.set(consumer, pending)
+      }
+      if (pending.size) {
+        // A Vapor Teleport block retains its destination children in source
+        // order. Use that order here, without changing html() or DOM scope.
+        const roots = new Map(
+          getVaporRootNodes(slot, false, true).map(root => [
+            root,
+            [] as ComponentMatch[]
+          ])
+        )
+        for (const match of pending) {
+          for (
+            let node = match.node ?? componentOrderNode(match.child);
+            node;
+            node = node.parentNode ?? undefined
+          ) {
+            const group = roots.get(node)
+            if (!group) continue
+            group.push(match)
+            pending.delete(match)
+            break
+          }
+        }
+        for (const [root, group] of roots) {
+          for (const child of orderComponentMatches(
+            group,
+            root.getRootNode(),
+            false
+          )) {
+            matching.add(child)
+          }
+        }
+      }
+    }
     if (!component) continue
 
     if (isVapor && crossesVapor) {
@@ -431,9 +488,8 @@ export function find(
       }
       // A Vapor child renders blocks, not VNodes, so its descendants are only
       // reachable through the DevTools index. Without it they are not searched.
-      const app = component.appContext.app
-      indexedMatches ??= groupByVaporAncestor(
-        getObservedChildren(app)?.values() ?? [],
+      indexedMatches ??= groupByAncestor(
+        getObservedChildren(app),
         selector,
         bound
       )
@@ -456,6 +512,11 @@ export function find(
       continue
     }
     matching.add(component)
+  }
+  // A plain DOM node in the block hides its nested blocks. Include matches
+  // without a reachable source position after the ordinary VNode walk.
+  for (const pending of slotMatches.values()) {
+    for (const { child } of pending) matching.add(child)
   }
   return [...matching]
 }
