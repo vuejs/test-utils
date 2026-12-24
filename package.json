@@ -76,7 +76,7 @@
     "oxfmt": "0.83.0",
     "oxlint": "1.97.0",
     "pkg-pr-new": "0.0.95",
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "rolldown": "1.5.0",
     "typescript": "6.0.3",
     "unplugin-vue-components": "32.1.0",
