@@ -56,7 +56,25 @@ export interface RootComponents {
   component?: Component
   // If component is functional then contains the original component otherwise empty
   functional?: Component
+  hasWrapper?: boolean
+  renderingWrapper?: boolean
 }
+
+function isWrapperContent(
+  rootComponents: RootComponents,
+  instance: NonNullable<InstanceArgsType>
+): boolean {
+  // VTU_ROOT also owns the mounting-option slots, which run after render.
+  if (!instance.parent) return !!rootComponents.renderingWrapper
+
+  // Forwarding components belong to the wrapper until we reach the target.
+  while (instance.parent) {
+    if (instance.type === rootComponents.component) return false
+    instance = instance.parent
+  }
+  return true
+}
+
 export const isRootComponent = (
   rootComponents: RootComponents,
   type: VNodeTransformerInputComponentType,
@@ -64,8 +82,7 @@ export const isRootComponent = (
 ): boolean =>
   !!(
     !instance ||
-    // Don't stub mounted component on root level
-    (rootComponents.component === type && !instance?.parent) ||
+    (!instance.parent && rootComponents.component === type) ||
     // Don't stub component with compat wrapper
     (rootComponents.functional && rootComponents.functional === type)
   )
@@ -94,7 +111,13 @@ export const createVNodeTransformer = ({
   return (args: VNodeTransformerArgsType, instance: InstanceArgsType) => {
     const [originalType, props, children, ...restVNodeArgs] = args
 
-    if (!isComponent(originalType)) {
+    // A type can be used both by the wrapper and as a stub inside the target.
+    if (
+      !isComponent(originalType) ||
+      (rootComponents.hasWrapper &&
+        instance &&
+        isWrapperContent(rootComponents, instance))
+    ) {
       return [originalType, props, children, ...restVNodeArgs]
     }
 

@@ -1,4 +1,4 @@
-import type { VTUVNodeTypeTransformer } from './util'
+import type { RootComponents, VTUVNodeTypeTransformer } from './util'
 import { isKeepAlive, isRootComponent, isTeleport } from './util'
 import type {
   Component,
@@ -210,12 +210,7 @@ const resolveComponentStubByName = (
 }
 
 export interface CreateStubComponentsTransformerConfig {
-  rootComponents: {
-    // Component which has been passed to mount. For functional components it contains a wrapper
-    component?: Component
-    // If component is functional then contains the original component otherwise empty
-    functional?: Component
-  }
+  rootComponents: RootComponents
   stubs?: Record<string, Component | boolean>
   shallow?: boolean
   renderStubDefaultSlot: boolean

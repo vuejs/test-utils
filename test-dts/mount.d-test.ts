@@ -1,7 +1,7 @@
 import { expectError, expectType } from './index'
 import type { DefineComponent, PropType, SlotsType, VNode } from 'vue'
-import { FunctionalComponent, defineComponent } from 'vue'
-import { mount } from '../src'
+import { FunctionalComponent, defineComponent, h } from 'vue'
+import { mount, renderToString, shallowMount } from '../src'
 
 const AppWithDefine = defineComponent({
   props: {
@@ -331,3 +331,27 @@ mount(SetupComponentWithSlots, {
     extraSlot: 'nonExistentSlot'
   }
 })
+
+const Provider = defineComponent({ template: '<section><slot /></section>' })
+expectType<string>(
+  mount(AppWithDefine, { props: { a: 'Hello' }, wrapper: Provider }).vm.a
+)
+expectType<string>(
+  shallowMount(AppWithDefine, {
+    props: { a: 'Hello' },
+    wrapper: ({ default: slot }) => {
+      expectType<() => VNode>(slot)
+      return h(Provider, null, { default: slot })
+    }
+  }).vm.a
+)
+expectType<Promise<string>>(
+  renderToString(AppWithDefine, { props: { a: 'Hello' }, wrapper: Provider })
+)
+expectError(
+  mount(AppWithDefine, {
+    props: { a: 'Hello' },
+    // @ts-expect-error wrapper must be a component or render function
+    wrapper: 42
+  })
+)

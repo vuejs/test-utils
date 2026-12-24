@@ -17,6 +17,17 @@ import { renderToString as baseRenderToString } from '@vue/server-renderer'
 import { renderToString } from '../src'
 
 describe('renderToString', () => {
+  it('includes the wrapper markup around the mounted component', async () => {
+    const html = await renderToString(
+      { template: '<button>Save</button>' },
+      { wrapper: { template: '<section><slot /></section>' } }
+    )
+
+    expect(html).toBe(
+      '<section><!--[--><button>Save</button><!--]--></section>'
+    )
+  })
+
   it('returns a promise', async () => {
     const Component = defineComponent({
       template: '<div>{{ text }}</div>',
