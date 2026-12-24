@@ -20,6 +20,15 @@ import {
 } from './wrapperFactory'
 import { ShapeFlags } from './utils/vueShared'
 
+// Read model names from their update handlers, not from ordinary props.
+// Remap before taking keyof: Vue's generic SFC fallback adds a string index
+// signature, which would otherwise hide literal keys such as onUpdate:title.
+type ModelProp<Props> = keyof {
+  [
+    K in keyof Props as K extends `onUpdate:${infer Prop}` ? Prop : never
+  ]: unknown
+}
+
 // Props as the component's setup() receives them, read from its options
 // metadata: defaulted and Boolean props are always set, while a prop declared
 // with `default: undefined` keeps `undefined`.
@@ -300,7 +309,12 @@ export class VueWrapper<
     return nextTick()
   }
 
-  setValue(value: unknown, prop?: string): Promise<void> {
+  // Keep the string fallback for dynamic or undeclared models. The intersection
+  // preserves the literal names for completions instead of collapsing to string.
+  setValue(
+    value: unknown,
+    prop?: ModelProp<T['$props']> | (string & {})
+  ): Promise<void> {
     const propEvent = prop || 'modelValue'
     this.vm.$emit(`update:${propEvent}`, value)
     return this.vm.$nextTick()

@@ -1,4 +1,5 @@
 import { expectType } from './index'
+import { expectTypeOf } from 'vitest'
 import type { FunctionalComponent, VNode } from 'vue'
 import { defineComponent, h } from 'vue'
 import { mount } from '../src'
@@ -12,6 +13,14 @@ import type WrapperLike from '../src/interfaces/wrapperLike'
 // below is the actual shape vue-tsc would emit for a user component, not
 // a hand-written mock.
 import GenericSfc from './GenericSfc.vue'
+
+const sfcMounted = mount(GenericSfc, { props: { items: [1] } })
+// Without Vue's props fallback, this fixture would not exercise the regression.
+expectTypeOf<string>().toExtend<keyof typeof sfcMounted.vm.$props>()
+// A plain string fallback is assignable either way, so check the exact union.
+expectTypeOf<Parameters<typeof sfcMounted.setValue>[1]>().toEqualTypeOf<
+  'selected' | 'modelValue' | (string & {}) | undefined
+>()
 
 // A plain generic functional component returns bare `VNode` (no `__ctx`).
 declare const GenericFunctional: <T>(props: { items: T[] }) => VNode

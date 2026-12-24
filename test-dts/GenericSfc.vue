@@ -1,5 +1,7 @@
 <script setup lang="ts" generic="Item extends string | number">
 defineProps<{ items: Item[] }>()
+defineModel<Item>('selected')
+defineModel<string>()
 </script>
 
 <template>
