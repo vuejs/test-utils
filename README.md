@@ -163,10 +163,8 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Mounting-option slots/mixins/mocks and SSR are unsupported.
-`global.directives` must use the Vapor function signature
-`(el, getter, arg, modifiers)`; VDOM object directives are rejected. Defaults set
-in `config.global` for VDOM tests (mocks, mixins, stubs and
+Mounting-option slots/mixins/mocks and SSR are unsupported. Defaults set in
+`config.global` for VDOM tests (mocks, mixins, stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
 defaults for VDOM mounts. The first Vapor mount that ignores user-set defaults
 logs a one-time warning listing them. Existing VDOM mounting remains compatible
@@ -188,8 +186,31 @@ Generated stubs for Transition and TransitionGroup keep their default slot in
 either renderer. Use `false` to keep the real built-in when shallow mounting.
 VTU generates stubs for children rendered by Vapor without calling
 `config.plugins.createStubs`, including when the root uses VDOM. To supply a
-replacement on that path, pass it explicitly in `global.stubs`. Vapor directive
-stubs are unsupported; `global.directives` still registers app directives.
+replacement on that path, pass it explicitly in `global.stubs`.
+
+**Custom directives on native Vapor mounts.** To make an app-level `v-focus`
+do nothing in one test, register a no-op for that mount:
+
+```ts
+mount(Form, {
+  experimentalVapor: true,
+  global: { directives: { focus: () => {} } }
+})
+```
+
+`global.directives` accepts Vapor functions `(el, getter, arg, modifiers)` and
+rejects VDOM directive objects such as `{ mounted() {} }`. A component-local
+registration takes precedence over the app registration. A `vFocus` imported
+in `<script setup vapor>` bypasses the registry entirely. To replace that
+import in Vitest, mock its module, for example
+`vi.mock('./focus', () => ({ vFocus: () => {} }))` for a named export. This
+replaces every use of that import in the test, even under a different name.
+
+On a VDOM mount, `global.stubs: { vFocus: true }` turns `v-focus` into a no-op
+when the component registers `focus` in its `directives` option. Native Vapor
+mounts reject that same stub. The limitation on direct imports predates Vapor:
+in VDOM `<script setup>` components, `global.stubs` cannot replace a directive
+that the template uses directly from an import.
 
 Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
 or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:

@@ -6,6 +6,7 @@ import CardHarness from './CardHarness.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import Directed from './Directed.vue'
+import DirectiveSources from './DirectiveSources.vue'
 import ExposedCounter from './ExposedCounter.vue'
 import Greeting from './Greeting.vue'
 import InjectedMessage from './InjectedMessage.vue'
@@ -273,6 +274,29 @@ describe('Vapor native mount', () => {
   })
 
   describe('directives', () => {
+    test('uses the app directive only when the template resolves it globally', () => {
+      const replacement = (el: Element) => {
+        el.textContent = 'Replacement'
+      }
+      const wrapper = mount(DirectiveSources, {
+        experimentalVapor: true,
+        global: {
+          directives: {
+            appLabel: replacement,
+            localLabel: replacement,
+            label: replacement
+          }
+        }
+      })
+
+      // The other paragraphs use a component-local registration and a direct import.
+      expect(wrapper.findAll('p').map(p => p.text())).toEqual([
+        'Replacement',
+        'Original',
+        'Original'
+      ])
+    })
+
     test('passes the template binding to a global Vapor directive', () => {
       const wrapper = mount(Directed, {
         experimentalVapor: true,
