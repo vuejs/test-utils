@@ -80,6 +80,24 @@ describe('trigger', () => {
       expect(handler.mock.calls[0]![0].type).toBe('mouseup')
     })
 
+    it.each(['click.right', 'click.middle'])(
+      'does not change options reused after %s',
+      async event => {
+        const handler = vi.fn<(event: MouseEvent) => void>()
+        const wrapper = mount({
+          template: '<div @click="handler"/>',
+          methods: { handler }
+        })
+        const options = { clientX: 42 }
+
+        await wrapper.trigger(event, options)
+        await wrapper.trigger('click', options)
+
+        expect(options).toEqual({ clientX: 42 })
+        expect(handler.mock.calls[0]![0].button).toBe(0)
+      }
+    )
+
     it('works with meta and key modifiers', async () => {
       const handler = vi.fn()
       const Component = {
