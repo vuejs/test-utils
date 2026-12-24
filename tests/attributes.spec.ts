@@ -47,6 +47,21 @@ describe('attributes', () => {
     expect(wrapper.attributes('fake')).toEqual(undefined)
   })
 
+  it('only returns attributes present on the element for object property names', () => {
+    const wrapper = mount({ template: '<div />' })
+    expect(wrapper.attributes('constructor')).toBeUndefined()
+    expect(wrapper.attributes('__proto__')).toBeUndefined()
+
+    wrapper.element.setAttribute('constructor', 'one')
+    wrapper.element.setAttribute('__proto__', 'two')
+    expect(wrapper.attributes('constructor')).toBe('one')
+    expect(wrapper.attributes('__proto__')).toBe('two')
+    expect(wrapper.attributes()).toEqual({
+      constructor: 'one',
+      ['__proto__']: 'two'
+    })
+  })
+
   it('returns attributes on a stubbed component', () => {
     const Component = {
       template: '<hello class="hello-outside" data-testid="hello" disabled />',
@@ -78,5 +93,18 @@ describe('attributes', () => {
       href: '#fallback'
     })
     expect(use.attributes('xlink:href')).toEqual('#icon')
+  })
+
+  it('uses the last value for attributes with the same qualified name', async () => {
+    const wrapper = mount({
+      props: ['icon'],
+      template: '<svg><use :xlink:href="icon" /></svg>'
+    })
+    const use = wrapper.get('use')
+    use.element.setAttribute('xlink:href', '#fallback')
+    await wrapper.setProps({ icon: '#updated' })
+
+    expect(use.attributes()['xlink:href']).toBe('#updated')
+    expect(use.attributes('xlink:href')).toBe('#updated')
   })
 })
