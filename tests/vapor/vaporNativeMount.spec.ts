@@ -9,6 +9,7 @@ import Directed from './Directed.vue'
 import ExposedCounter from './ExposedCounter.vue'
 import Greeting from './Greeting.vue'
 import InjectedMessage from './InjectedMessage.vue'
+import ListRoot from './ListRoot.vue'
 import ModelPicker from './ModelPicker.vue'
 import ModelPickerParent from './ModelPickerParent.vue'
 import Teleported from './Teleported.vue'
@@ -202,6 +203,20 @@ describe('Vapor native mount', () => {
       expect(wrapper.findAll('p')).toHaveLength(1)
     })
 
+    test('scopes DOM queries to the single rendered root', () => {
+      const wrapper = mount(Counter, {
+        experimentalVapor: true,
+        props: { label: 'Count' }
+      })
+
+      const selector = ':scope > button'
+      expect(wrapper.findAll(selector).map(node => node.text())).toEqual([
+        'Count:0'
+      ])
+      expect(wrapper.find(selector).text()).toBe('Count:0')
+      expect(wrapper.get(selector).text()).toBe('Count:0')
+    })
+
     test('returns an empty wrapper when find has no match', () => {
       const wrapper = mount(Greeting, {
         experimentalVapor: true,
@@ -353,6 +368,31 @@ describe('Vapor native mount', () => {
 
       // The nested <b> comes before the root-level <b> in the document.
       expect(wrapper.find('b').text()).toBe('first')
+    })
+
+    test('scopes DOM queries to each rendered root as the root count changes', async () => {
+      const wrapper = mount(ListRoot, { experimentalVapor: true })
+      const selector = ':scope > span'
+
+      expect(wrapper.get(selector).text()).toBe('1')
+      expect(wrapper.find(':scope > p').exists()).toBe(false)
+
+      await wrapper.setProps({ count: 2 })
+
+      expect(wrapper.findAll(selector).map(node => node.text())).toEqual([
+        '1',
+        '2'
+      ])
+      expect(wrapper.find(':scope > p').exists()).toBe(false)
+      expect(wrapper.findAll('p + p').map(node => node.text())).toEqual(['2'])
+
+      await wrapper.setProps({ count: 0 })
+
+      expect(wrapper.findAll(selector)).toEqual([])
+
+      await wrapper.setProps({ count: 1 })
+
+      expect(wrapper.findAll(selector).map(node => node.text())).toEqual(['1'])
     })
 
     test('reads text from all component roots in order', () => {

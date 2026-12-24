@@ -316,16 +316,6 @@ export class VaporWrapper<
     return getVaporRootNodes(this.state.child)
   }
 
-  protected findAllDOMElements(selector: string): Element[] {
-    // The root queries the container in DOM order; children can share that
-    // container with siblings, so they query only their own rendered roots.
-    if (this.state.isRoot) {
-      return Array.from(this.mountContainer.querySelectorAll(selector))
-    }
-    // The Omit above hides protected methods from the type of super.
-    return BaseWrapper.prototype['findAllDOMElements'].call(this, selector)
-  }
-
   get element(): Node {
     const nodes = this.getRootNodes()
     if (this.state.isRoot) {
