@@ -304,7 +304,11 @@ Importing a Vapor SFC then fails before Test Utils runs with
 `TypeError: defineVaporComponent is not a function`. If only Test Utils still
 loads its CommonJS build, `mount()` throws
 `experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp`.
-Point Vitest to the ESM builds instead:
+Point Vitest to the ESM builds and inline dependencies so integrations such as
+Pinia and Vue Router also use the Vue alias. If Vitest leaves an integration
+external, it can load Vue through Node and bypass the alias. Components may
+render correctly at first but fail to rerender when state from that integration
+changes, even in VDOM tests:
 
 ```ts
 // vitest.config.ts
@@ -334,7 +338,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    server: { deps: { inline: ['@vue/test-utils'] } }
+    server: { deps: { inline: true } }
   }
 })
 ```
