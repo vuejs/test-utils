@@ -354,7 +354,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 }
 ```
@@ -739,7 +739,7 @@ test('global.renderStubDefaultSlot', () => {
 **签名：**
 
 ```ts
-stubs?: Record<any, any>
+stubs?: Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
 ```
 
 **详细信息：**
@@ -803,6 +803,49 @@ test('global.stubs using a custom component', () => {
   expect(wrapper.html()).toEqual('<div><p>custom stub content</p></div>')
 })
 ```
+
+**通过组件定义创建测试替身：**
+
+上述形式无法匹配既没有名称也没有注册键的组件。在数组语法中，可以使用 `{ component, stub }` 条目，通过组件的定义来匹配它。`stub` 可以是 `true` (自动生成测试替身)、`false` (不创建测试替身，例如与 `shallow` 一起使用时) 或一个自定义组件：
+
+```js
+import { h } from 'vue'
+import { mount } from '@vue/test-utils'
+
+test('global.stubs using component definitions', () => {
+  const AnonymousComponent = { template: '<div>anonymous</div>' }
+  const CustomStub = { template: '<p>custom stub content</p>' }
+  const Component = {
+    render() {
+      return h(AnonymousComponent)
+    }
+  }
+
+  const wrapper = mount(Component, {
+    global: {
+      stubs: [{ component: AnonymousComponent, stub: CustomStub }]
+    }
+  })
+
+  expect(wrapper.html()).toEqual('<p>custom stub content</p>')
+})
+```
+
+`component` 也可以是名称，并且这些条目可以与字符串混合使用：
+
+```js
+mount(Component, {
+  global: {
+    stubs: [
+      'Foo',
+      { component: 'Bar', stub: true },
+      { component: Baz, stub: false }
+    ]
+  }
+})
+```
+
+当一个组件同时匹配定义和名称时，无论它们是在 `mount` 还是 `config.global.stubs` 中声明的，都会使用定义。对于同一个定义，传递给 `mount` 的测试替身会覆盖 `config.global.stubs` 中的测试替身。
 
 ### shallow
 
@@ -1976,7 +2019,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 }
 ```

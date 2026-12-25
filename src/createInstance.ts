@@ -34,10 +34,12 @@ import {
   mergeGlobalProperties
 } from './utils'
 import { processSlot } from './utils/compileSlots'
+import { camelize, capitalize } from './utils/vueShared'
 import { attachEmitListener } from './emit'
 import { registerStub } from './stubs'
 import {
   isLegacyFunctionalComponent,
+  toComponentDefinition,
   unwrapLegacyVueExtendComponent
 } from './utils/vueCompatSupport'
 import {
@@ -196,6 +198,12 @@ export function createInstance(
   })
 
   const global = mergeGlobalProperties(options?.global)
+  const { definitionStubs } = global
+  // a recursive component renders the copy we made above
+  const rootStub = definitionStubs.get(toComponentDefinition(originalComponent))
+  if (rootStub !== undefined) {
+    definitionStubs.set(component, rootStub)
+  }
   if (isObjectComponent(component)) {
     component.components = { ...component.components, ...global.components }
   }
@@ -293,6 +301,7 @@ export function createInstance(
         createStubComponentsTransformer({
           rootComponents,
           stubs: getComponentsFromStubs(global.stubs),
+          definitionStubs,
           shallow: options?.shallow,
           renderStubDefaultSlot: global.renderStubDefaultSlot
         }),
@@ -315,7 +324,17 @@ export function createInstance(
   // ref: https://github.com/vuejs/test-utils/issues/425
   if (global?.stubs) {
     for (const name of Object.keys(getComponentsFromStubs(global.stubs))) {
-      if (!app.component(name)) {
+      if (app.component(name)) continue
+      // do not shadow a component stubbed by definition which Vue resolves
+      // from another casing of the name
+      const { components } = app._context
+      const camelizedName = camelize(name)
+      const component =
+        components[camelizedName] ?? components[capitalize(camelizedName)]
+      if (
+        !component ||
+        !definitionStubs.has(toComponentDefinition(component))
+      ) {
         app.component(name, { name })
       }
     }
@@ -372,10 +391,15 @@ function configureApp(
   }
 
   if (global.components) {
+    const { definitionStubs } = global
     const stubs = getComponentsFromStubs(global.stubs)
     for (const [key, component] of Object.entries(global.components)) {
-      // avoid registering components that are stubbed twice
-      if (!stubs[key]) {
+      // avoid registering components that are stubbed twice, unless they are
+      // stubbed by definition: it is needed to recognize them
+      if (
+        !stubs[key] ||
+        definitionStubs.has(toComponentDefinition(component))
+      ) {
         app.component(key, component)
       }
     }

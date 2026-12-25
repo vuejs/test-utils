@@ -20,7 +20,10 @@ import {
 import { camelize, capitalize, hyphenate } from '../utils/vueShared'
 import { matchName } from '../utils/matchName'
 import { isComponent, isFunctionalComponent, isObjectComponent } from '../utils'
-import { unwrapLegacyVueExtendComponent } from '../utils/vueCompatSupport'
+import {
+  toComponentDefinition,
+  unwrapLegacyVueExtendComponent
+} from '../utils/vueCompatSupport'
 import {
   getComponentName,
   getComponentRegisteredName
@@ -217,6 +220,8 @@ export interface CreateStubComponentsTransformerConfig {
     functional?: Component
   }
   stubs?: Record<string, Component | boolean>
+  // Stubs keyed by the component definition instead of its name
+  definitionStubs?: Map<unknown, Component | boolean>
   shallow?: boolean
   renderStubDefaultSlot: boolean
 }
@@ -224,6 +229,7 @@ export interface CreateStubComponentsTransformerConfig {
 export function createStubComponentsTransformer({
   rootComponents,
   stubs = {},
+  definitionStubs = new Map(),
   shallow = false,
   renderStubDefaultSlot = false
 }: CreateStubComponentsTransformerConfig): VTUVNodeTypeTransformer {
@@ -251,6 +257,37 @@ export function createStubComponentsTransformer({
     return stubKeys.get(type)
   }
 
+  const getDefinitionStub = (
+    type: VNodeTypes & object,
+    instance: Parameters<VTUVNodeTypeTransformer>[1]
+  ) => {
+    if (!definitionStubs.size) return
+
+    const stub = definitionStubs.get(toComponentDefinition(type))
+    // a custom stub can render the component it replaces, e.g. to wrap it
+    if (
+      isComponent(stub) &&
+      instance &&
+      (instance.type === stub ||
+        instance.type === generatedStubs.get(type)?.get(stub))
+    ) {
+      return
+    }
+    if (stub !== undefined) return stub
+
+    // Transition renders BaseTransition, which is stubbed along with it
+    if (type === BaseTransition) return definitionStubs.get(Transition)
+
+    // opting out of stubbing an async component includes the one it loaded
+    const parentType = instance?.type as ComponentOptions | undefined
+    if (
+      parentType?.__asyncResolved === type &&
+      definitionStubs.get(parentType) === false
+    ) {
+      return false
+    }
+  }
+
   // Vue remounts a component when its type changes, so parents resolving a
   // component to the same stub must share the generated one. The key is the
   // custom stub, or the name of a default stub.
@@ -273,13 +310,16 @@ export function createStubComponentsTransformer({
   }
 
   return function componentsTransformer(type, instance) {
+    // A definition is more specific than any name, so it has priority over them
+    const definitionStub = getDefinitionStub(type, instance)
+
     for (const tag in DEFAULT_STUBS) {
       const predicate = DEFAULT_STUBS[tag as keyof typeof DEFAULT_STUBS]
       const defaultStub = createDefaultStub(
         tag,
         predicate,
         type,
-        stubs,
+        definitionStub === undefined ? stubs : { [tag]: definitionStub },
         reuseStub
       )
       if (defaultStub) return defaultStub
@@ -293,11 +333,11 @@ export function createStubComponentsTransformer({
     const registeredName = getComponentRegisteredName(instance, type)
     const componentName = getComponentName(instance, type)
 
-    let stub = null
+    let stub = definitionStub
     let name = null
 
     // Prio 1 using the key in locally registered components in the parent
-    if (registeredName) {
+    if (stub == null && registeredName) {
       stub = resolveComponentStubByName(registeredName, stubs)
       if (stub) {
         name = registeredName

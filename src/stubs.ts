@@ -1,4 +1,5 @@
 import type { Component } from 'vue'
+import { toComponentDefinition } from './utils/vueCompatSupport'
 
 // Stubbing occurs when in vnode transformer we're swapping
 // component vnode type due to stubbing either component
@@ -22,11 +23,11 @@ export function registerStub({
   source: Component
   stub: Component
 }) {
-  stubs.set(stub, source)
+  stubs.set(toComponentDefinition(stub), toComponentDefinition(source))
 }
 
 export function getOriginalComponentFromStub(
   stub: Component
 ): Component | undefined {
-  return stubs.get(stub)
+  return stubs.get(toComponentDefinition(stub))
 }

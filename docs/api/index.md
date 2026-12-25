@@ -356,7 +356,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 }
 ```
@@ -741,7 +741,7 @@ Sets a global stub on the mounted component.
 **Signature:**
 
 ```ts
-stubs?: Record<any, any>
+stubs?: Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
 ```
 
 **Details:**
@@ -805,6 +805,49 @@ test('global.stubs using a custom component', () => {
   expect(wrapper.html()).toEqual('<div><p>custom stub content</p></div>')
 })
 ```
+
+**Stubbing a component by its definition:**
+
+A component with neither a name nor a registration key cannot be matched by the forms above. In the array syntax, use a `{ component, stub }` entry to match it by its definition instead. `stub` can be `true` to generate a stub, `false` to opt out of stubbing (for example with `shallow`), or a custom component:
+
+```js
+import { h } from 'vue'
+import { mount } from '@vue/test-utils'
+
+test('global.stubs using component definitions', () => {
+  const AnonymousComponent = { template: '<div>anonymous</div>' }
+  const CustomStub = { template: '<p>custom stub content</p>' }
+  const Component = {
+    render() {
+      return h(AnonymousComponent)
+    }
+  }
+
+  const wrapper = mount(Component, {
+    global: {
+      stubs: [{ component: AnonymousComponent, stub: CustomStub }]
+    }
+  })
+
+  expect(wrapper.html()).toEqual('<p>custom stub content</p>')
+})
+```
+
+`component` can also be a name, and these entries can be mixed with strings:
+
+```js
+mount(Component, {
+  global: {
+    stubs: [
+      'Foo',
+      { component: 'Bar', stub: true },
+      { component: Baz, stub: false }
+    ]
+  }
+})
+```
+
+When a component matches both a definition and a name, the definition is used, wherever each one is declared (`mount` or `config.global.stubs`). For the same definition, the stub passed to `mount` overrides the one from `config.global.stubs`.
 
 ### shallow
 
@@ -2037,7 +2080,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 }
 ```

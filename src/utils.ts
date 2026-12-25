@@ -1,4 +1,4 @@
-import type { GlobalMountOptions, RefSelector, Stub, Stubs } from './types'
+import type { GlobalMountOptions, RefSelector, Stub } from './types'
 import type {
   Component,
   ComponentOptions,
@@ -8,15 +8,29 @@ import type {
   FunctionalComponent
 } from 'vue'
 import { config } from './config'
+import { toComponentDefinition } from './utils/vueCompatSupport'
 
-function mergeStubs(target: Record<string, any>, source: GlobalMountOptions) {
-  if (source.stubs) {
-    if (Array.isArray(source.stubs)) {
-      source.stubs.forEach(x => (target[x] = true))
+type ComponentStub = Component | boolean
+
+function mergeStubs(
+  stubs: Record<string, Stub>,
+  definitionStubs: Map<unknown, ComponentStub>,
+  source: GlobalMountOptions
+) {
+  if (!source.stubs) return
+
+  if (!Array.isArray(source.stubs)) {
+    Object.assign(stubs, source.stubs)
+    return
+  }
+
+  for (const entry of source.stubs) {
+    if (typeof entry === 'string') {
+      stubs[entry] = true
+    } else if (typeof entry.component === 'string') {
+      stubs[entry.component] = entry.stub
     } else {
-      for (const [k, v] of Object.entries(source.stubs)) {
-        target[k] = v
-      }
+      definitionStubs.set(toComponentDefinition(entry.component), entry.stub)
     }
   }
 }
@@ -39,11 +53,17 @@ function mergeAppConfig(
 
 export function mergeGlobalProperties(
   mountGlobal: GlobalMountOptions = {}
-): Required<GlobalMountOptions> {
-  const stubs: Record<string, any> = {}
+): Required<Omit<GlobalMountOptions, 'stubs'>> & {
+  // stubs of components matched by name, and stubs of directives
+  stubs: Record<string, Stub>
+  // stubs of components matched by identity
+  definitionStubs: Map<unknown, ComponentStub>
+} {
+  const stubs: Record<string, Stub> = {}
+  const definitionStubs = new Map<unknown, ComponentStub>()
   const configGlobal: GlobalMountOptions = config?.global ?? {}
-  mergeStubs(stubs, configGlobal)
-  mergeStubs(stubs, mountGlobal)
+  mergeStubs(stubs, definitionStubs, configGlobal)
+  mergeStubs(stubs, definitionStubs, mountGlobal)
 
   const renderStubDefaultSlot =
     mountGlobal.renderStubDefaultSlot ??
@@ -60,6 +80,7 @@ export function mergeGlobalProperties(
     mixins: [...(configGlobal.mixins || []), ...(mountGlobal.mixins || [])],
     plugins: [...(configGlobal.plugins || []), ...(mountGlobal.plugins || [])],
     stubs,
+    definitionStubs,
     components: { ...configGlobal.components, ...mountGlobal.components },
     provide: { ...configGlobal.provide, ...mountGlobal.provide },
     mocks: { ...configGlobal.mocks, ...mountGlobal.mocks },
@@ -161,14 +182,6 @@ export function textContent(element: Node): string {
     : ''
 }
 
-export function hasOwnProperty<O extends object, P extends PropertyKey>(
-  obj: O,
-  prop: P
-): obj is O & Record<P, unknown> {
-  // eslint-disable-next-line no-prototype-builtins
-  return obj.hasOwnProperty(prop)
-}
-
 export function isNotNullOrUndefined<T extends object>(
   obj: T | null | undefined
 ): obj is T {
@@ -181,40 +194,21 @@ export function isRefSelector(
   return typeof selector === 'object' && 'ref' in selector
 }
 
-export function convertStubsToRecord(stubs: Stubs) {
-  if (Array.isArray(stubs)) {
-    // ['Foo', 'Bar'] => { Foo: true, Bar: true }
-    return stubs.reduce(
-      (acc, current) => {
-        acc[current] = true
-        return acc
-      },
-      {} as Record<string, Stub>
-    )
-  }
-
-  return stubs
-}
-
 const isDirectiveKey = (key: string) => key.match(/^v[A-Z].*/)
 
 export function getComponentsFromStubs(
-  stubs: Stubs
+  stubs: Record<string, Stub>
 ): Record<string, Component | boolean> {
-  const normalizedStubs = convertStubsToRecord(stubs)
-
   return Object.fromEntries(
-    Object.entries(normalizedStubs).filter(([key]) => !isDirectiveKey(key))
+    Object.entries(stubs).filter(([key]) => !isDirectiveKey(key))
   ) as Record<string, Component | boolean>
 }
 
 export function getDirectivesFromStubs(
-  stubs: Stubs
+  stubs: Record<string, Stub>
 ): Record<string, Directive | true> {
-  const normalizedStubs = convertStubsToRecord(stubs)
-
   return Object.fromEntries(
-    Object.entries(normalizedStubs)
+    Object.entries(stubs)
       .filter(([key, value]) => isDirectiveKey(key) && value !== false)
       .map(([key, value]) => [key.substring(1), value])
   ) as Record<string, Directive>
