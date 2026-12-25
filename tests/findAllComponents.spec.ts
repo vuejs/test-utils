@@ -39,6 +39,36 @@ describe('findAllComponents', () => {
     expect(wrapper.find('.nested').findAllComponents(Hello)).toHaveLength(2)
   })
 
+  it('prefers component definitions over other components with the same name', () => {
+    const CheckoutButton = defineComponent({
+      name: 'ActionButton',
+      render: () => h('button', 'Checkout')
+    })
+    const AccountButton = defineComponent({
+      name: 'ActionButton',
+      render: () => h('button', 'Account')
+    })
+    const wrapper = mount({
+      render: () =>
+        h('div', [
+          h('section', { class: 'account' }, [h(AccountButton)]),
+          h(CheckoutButton),
+          h(CheckoutButton)
+        ])
+    })
+
+    expect(
+      wrapper.findAllComponents(CheckoutButton).map(button => button.text())
+    ).toEqual(['Checkout', 'Checkout'])
+    expect(wrapper.findAllComponents({ name: 'ActionButton' })).toHaveLength(3)
+    expect(
+      wrapper
+        .get('.account')
+        .findAllComponents(CheckoutButton)
+        .map(button => button.text())
+    ).toEqual(['Account'])
+  })
+
   it('ignores DOM nodes matching css selector', () => {
     const Component = defineComponent({
       components: { Hello },
