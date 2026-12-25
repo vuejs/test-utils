@@ -1,11 +1,13 @@
-import type { GlobalMountOptions, Stub } from './types'
+import type { GlobalMountOptions, Stub, Stubs } from './types'
 import type { VueWrapper } from './vueWrapper'
 import type { DOMWrapper } from './domWrapper'
 import type { CustomCreateStub } from './vnodeTransformers/stubComponentsTransformer'
 
 export interface GlobalConfigOptions {
   global: Required<Omit<GlobalMountOptions, 'stubs'>> & {
-    stubs: Record<string, Stub>
+    // read as a record to allow `config.global.stubs.Foo = true`
+    get stubs(): Record<string, Stub>
+    set stubs(stubs: Stubs)
   }
   plugins: {
     VueWrapper: Pluggable<VueWrapper>

@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Component, Directive } from 'vue'
 import {
   KeepAlive,
+  Teleport,
+  Transition,
   defineAsyncComponent,
   defineComponent,
   getCurrentInstance,
   h,
   nextTick,
+  reactive,
   ref,
   render
 } from 'vue'
@@ -1421,6 +1424,287 @@ describe('mounting options: stubs', () => {
 
     expect(wrapper.html()).toContain('badge-stub')
     expect(wrapper.html()).not.toContain('real badge')
+  })
+
+  // https://github.com/vuejs/test-utils/issues/715
+  describe('component definitions', () => {
+    const Anonymous = { template: '<div>anonymous</div>' }
+    const Other = { template: '<div>other</div>' }
+    const CustomStub = { template: '<p>custom stub</p>' }
+    const Comp = { render: () => [h(Anonymous), h(Other)] }
+
+    it('generates a stub for the given definition only', () => {
+      const wrapper = mount(Comp, {
+        global: { stubs: [{ component: Anonymous, stub: true }] }
+      })
+
+      expect(wrapper.html()).toBe(
+        '<anonymous-stub></anonymous-stub>\n<div>other</div>'
+      )
+      expect(wrapper.findAllComponents(Anonymous)).toHaveLength(1)
+    })
+
+    it('uses a custom stub, found by both definitions', () => {
+      const wrapper = mount(Comp, {
+        global: { stubs: [{ component: Anonymous, stub: CustomStub }] }
+      })
+
+      expect(wrapper.html()).toBe('<p>custom stub</p>\n<div>other</div>')
+      expect(wrapper.findComponent(Anonymous).html()).toBe('<p>custom stub</p>')
+      expect(wrapper.findComponent(CustomStub).html()).toBe(
+        '<p>custom stub</p>'
+      )
+    })
+
+    it('uses a custom stub rendering the component it replaces', () => {
+      const Wrapping = { render: () => h('section', [h(Anonymous)]) }
+      const wrapper = mount(Comp, {
+        global: { stubs: [{ component: Anonymous, stub: Wrapping }] }
+      })
+
+      expect(wrapper.html()).toBe(
+        '<section>\n  <div>anonymous</div>\n</section>\n<div>other</div>'
+      )
+    })
+
+    it('stubs a functional component', () => {
+      const { Functional } = { Functional: () => h('i', 'functional') }
+      const wrapper = mount(
+        { render: () => h('div', [h(Functional)]) },
+        { global: { stubs: [{ component: Functional, stub: true }] } }
+      )
+
+      expect(wrapper.html()).toBe(
+        '<div>\n  <functional-stub></functional-stub>\n</div>'
+      )
+    })
+
+    it('can be mixed with names', () => {
+      const Foo = { name: 'Foo', template: '<div>foo</div>' }
+      const Bar = { name: 'Bar', template: '<div>bar</div>' }
+      const Baz = { name: 'Baz', template: '<div>baz</div>' }
+      const wrapper = mount(
+        { render: () => [h(Foo), h(Bar), h(Baz), h(Anonymous)] },
+        {
+          global: {
+            stubs: [
+              'Foo',
+              { component: 'Bar', stub: true },
+              { component: 'Baz', stub: CustomStub },
+              { component: Anonymous, stub: true }
+            ]
+          }
+        }
+      )
+
+      expect(wrapper.html()).toBe(
+        '<foo-stub></foo-stub>\n' +
+          '<bar-stub></bar-stub>\n' +
+          '<p>custom stub</p>\n' +
+          '<anonymous-stub></anonymous-stub>'
+      )
+    })
+
+    it('opts out of stubbing with shallow', () => {
+      const Named = { name: 'Named', template: '<div>named</div>' }
+      const wrapper = mount(
+        { render: () => [h(Anonymous), h(Other), h(Named)] },
+        {
+          shallow: true,
+          global: {
+            stubs: [
+              { component: Anonymous, stub: false },
+              { component: 'Named', stub: false }
+            ]
+          }
+        }
+      )
+
+      expect(wrapper.html()).toBe(
+        '<div>anonymous</div>\n' +
+          '<anonymous-stub></anonymous-stub>\n' +
+          '<div>named</div>'
+      )
+    })
+
+    it('does not remount the stubbed component on re-render', async () => {
+      const mounted = vi.fn()
+      const Stub = { props: ['count'], mounted, template: '<p>{{ count }}</p>' }
+      const Parent = defineComponent({
+        props: ['count'],
+        render() {
+          return h('div', [
+            h(Anonymous, { count: this.count }),
+            h(Other, { count: this.count })
+          ])
+        }
+      })
+      const wrapper = mount(Parent, {
+        props: { count: 1 },
+        global: {
+          stubs: [
+            { component: Anonymous, stub: Stub },
+            { component: Other, stub: true }
+          ]
+        }
+      })
+      const generatedStub = wrapper.findComponent(Other).vm
+
+      await wrapper.setProps({ count: 2 })
+
+      expect(wrapper.find('p').text()).toBe('2')
+      expect(mounted).toHaveBeenCalledTimes(1)
+      expect(wrapper.findComponent(Other).vm).toBe(generatedStub)
+    })
+
+    it('merges with config.global.stubs', () => {
+      const Third = { template: '<div>third</div>' }
+      config.global.stubs = [
+        { component: Anonymous, stub: true },
+        { component: Other, stub: true }
+      ]
+      const wrapper = mount(
+        { render: () => [h(Anonymous), h(Other), h(Third)] },
+        {
+          global: {
+            stubs: [
+              { component: Anonymous, stub: false },
+              { component: Third, stub: CustomStub }
+            ]
+          }
+        }
+      )
+
+      expect(wrapper.html()).toBe(
+        '<div>anonymous</div>\n' +
+          '<anonymous-stub></anonymous-stub>\n' +
+          '<p>custom stub</p>'
+      )
+    })
+
+    it('has priority over names', () => {
+      const Foo = { name: 'Foo', template: '<div>foo</div>' }
+      const wrapper = mount(
+        { components: { Bar: Foo }, template: '<Bar />' },
+        {
+          global: {
+            stubs: ['Foo', 'Bar', { component: Foo, stub: CustomStub }]
+          }
+        }
+      )
+
+      expect(wrapper.html()).toBe('<p>custom stub</p>')
+    })
+
+    it.each(['FooBar', 'foo-bar'])(
+      'has priority over the name of a global component stubbed as %s',
+      name => {
+        config.global.stubs = { [name]: true }
+        const FooBar = { template: '<div>foo bar</div>' }
+        const Parent = { template: '<foo-bar />' }
+        const wrapper = mount(
+          { components: { Parent }, template: '<Parent />' },
+          {
+            global: {
+              components: { FooBar },
+              stubs: [{ component: FooBar, stub: false }]
+            }
+          }
+        )
+
+        expect(wrapper.html()).toBe('<div>foo bar</div>')
+      }
+    )
+
+    it('opts out of the default transition stub', () => {
+      const wrapper = mount(
+        { render: () => h(Transition, () => h('div', 'content')) },
+        { global: { stubs: [{ component: Transition, stub: false }] } }
+      )
+
+      expect(wrapper.html()).toBe('<div>content</div>')
+    })
+
+    it('stubs built-in components', () => {
+      const wrapper = mount(
+        {
+          render: () => [
+            h(Teleport, { to: 'body' }, [h('i', 'teleported')]),
+            h(KeepAlive, () => h(Anonymous))
+          ]
+        },
+        {
+          global: {
+            stubs: [
+              { component: Teleport, stub: TeleportStub },
+              { component: KeepAlive, stub: true }
+            ]
+          }
+        }
+      )
+
+      expect(wrapper.findComponent(TeleportStub).html()).toContain(
+        '<i>teleported</i>'
+      )
+      expect(wrapper.find('keep-alive-stub').html()).toContain(
+        '<div>anonymous</div>'
+      )
+    })
+
+    it('stubs an async component', async () => {
+      const AsyncComponent = defineAsyncComponent(async () => Anonymous)
+      const wrapper = mount(
+        { render: () => h('div', [h(AsyncComponent)]) },
+        { global: { stubs: [{ component: AsyncComponent, stub: true }] } }
+      )
+      await flushPromises()
+
+      expect(wrapper.html()).toBe(
+        '<div>\n  <async-component-wrapper-stub></async-component-wrapper-stub>\n</div>'
+      )
+    })
+
+    it('opts out of stubbing an async component with shallow', async () => {
+      const AsyncComponent = defineAsyncComponent(async () => Anonymous)
+      const wrapper = mount(
+        { render: () => h('div', [h(AsyncComponent)]) },
+        {
+          shallow: true,
+          global: { stubs: [{ component: AsyncComponent, stub: false }] }
+        }
+      )
+      await flushPromises()
+
+      expect(wrapper.text()).toBe('anonymous')
+    })
+
+    it('stubs a component rendered through a reactive proxy', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const state = reactive({ component: Anonymous })
+      const wrapper = mount(
+        { render: () => h('div', [h(state.component)]) },
+        { global: { stubs: [{ component: Anonymous, stub: CustomStub }] } }
+      )
+      warn.mockRestore()
+
+      expect(wrapper.findComponent(Anonymous).html()).toBe('<p>custom stub</p>')
+      expect(wrapper.findComponent(state.component).exists()).toBe(true)
+    })
+
+    it('stubs the recursive uses of the mounted component, but not itself', () => {
+      const Tree = {
+        name: 'Tree',
+        props: { depth: { type: Number, default: 0 } },
+        template: '<div>tree<Tree v-if="depth < 1" :depth="depth + 1" /></div>'
+      }
+      const wrapper = mount(Tree, {
+        global: { stubs: [{ component: Tree, stub: CustomStub }] }
+      })
+
+      expect(wrapper.html()).toBe(
+        '<div>tree<p depth="1">custom stub</p>\n</div>'
+      )
+    })
   })
 
   describe('directives', () => {

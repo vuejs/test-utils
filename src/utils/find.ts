@@ -10,7 +10,10 @@ import { getOriginalComponentFromStub } from '../stubs'
 import type { FindAllComponentsSelector } from '../types'
 import { isComponent } from '../utils'
 import { matchName } from './matchName'
-import { unwrapLegacyVueExtendComponent } from './vueCompatSupport'
+import {
+  toComponentDefinition,
+  unwrapLegacyVueExtendComponent
+} from './vueCompatSupport'
 import {
   getComponentName,
   getComponentNameInSetup,
@@ -95,7 +98,7 @@ export function matchesDefinition(
   node: VNode,
   rawSelector: FindAllComponentsSelector
 ): boolean {
-  const selector = unwrapLegacyVueExtendComponent(rawSelector)
+  const selector = toComponentDefinition(rawSelector)
   if (typeof selector === 'string' || !isComponent(node.type)) return false
 
   // When we're using stubs we want user to be able to

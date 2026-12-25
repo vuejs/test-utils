@@ -187,6 +187,22 @@ describe('@vue/compat build', () => {
     expect(wrapper.findComponent(Foo).html()).toBe('<div>stubbed</div>')
   })
 
+  it('stubs a legacy component by its definition', () => {
+    configureCompat({ MODE: 3, GLOBAL_EXTEND: 'suppress-warning' })
+
+    const Legacy = Vue.extend({ template: '<div>original</div>' })
+    const LegacyStub = Vue.extend({ template: '<div>stubbed</div>' })
+    const Component = { render: () => h('section', [h(Legacy)]) }
+
+    const wrapper = mount(Component, {
+      global: { stubs: [{ component: Legacy, stub: LegacyStub }] }
+    })
+
+    expect(wrapper.text()).toBe('stubbed')
+    expect(wrapper.findComponent(Legacy).exists()).toBe(true)
+    expect(wrapper.findComponent(LegacyStub).exists()).toBe(true)
+  })
+
   it('wrapper.vm points to correct instance when component is wrapped with Vue.extend', () => {
     configureCompat({
       MODE: 3,

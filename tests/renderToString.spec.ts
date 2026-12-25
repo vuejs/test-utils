@@ -128,4 +128,15 @@ describe('renderToString', () => {
       'renderToString is not available in the browser builds of @vue/test-utils'
     )
   })
+
+  it('stubs a component by its definition', async () => {
+    const Anonymous = { render: () => h('div', 'anonymous') }
+    const Component = defineComponent({ render: () => h(Anonymous) })
+
+    const html = await renderToString(Component, {
+      global: { stubs: [{ component: Anonymous, stub: true }] }
+    })
+
+    expect(html).toBe('<anonymous-stub></anonymous-stub>')
+  })
 })

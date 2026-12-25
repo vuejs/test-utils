@@ -8,6 +8,8 @@ import type {
   FunctionalComponent,
   Plugin,
   Ref,
+  Suspense,
+  Teleport,
   VNode,
   VNodeProps
 } from 'vue'
@@ -112,7 +114,17 @@ export interface RenderMountingOptions<
 }
 
 export type Stub = boolean | Component | Directive
-export type Stubs = Record<string, Stub> | Array<string>
+export interface StubDefinition {
+  /**
+   * The component to stub, matched by identity, or its name.
+   */
+  component: Component | typeof Teleport | typeof Suspense | string
+  /**
+   * `true` generates a stub, `false` opts out of stubbing the component.
+   */
+  stub: boolean | Component
+}
+export type Stubs = Record<string, Stub> | Array<string | StubDefinition>
 export type GlobalMountOptions = {
   /**
    * Installs plugins on the component.

@@ -353,7 +353,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 };
 ```
@@ -738,7 +738,7 @@ Définit un composant de remplacement (`stub`) global sur le composant monté.
 **Signature&nbsp;:**
 
 ```ts
-stubs?: Record<any, any>
+stubs?: Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
 ```
 
 **Utilisation&nbsp;:**
@@ -802,6 +802,45 @@ test('global.stubs en utilisant un composant personnalisé', () => {
   expect(wrapper.html()).toEqual('<div><p>Contenu personnalisé du composant de substitution</p></div>');
 });
 ```
+
+**Substituer un composant par sa définition&nbsp;:**
+
+Un composant sans nom ni clé d'enregistrement ne peut pas être ciblé par les formes précédentes. Dans la syntaxe en tableau, utilisez une entrée `{ component, stub }` pour le cibler par sa définition. `stub` peut valoir `true` pour générer un composant de substitution, `false` pour ne pas substituer le composant (par exemple avec `shallow`), ou être un composant personnalisé&nbsp;:
+
+```js
+import { h } from 'vue';
+import { mount } from '@vue/test-utils';
+
+test('global.stubs en utilisant la définition des composants', () => {
+  const AnonymousComponent = { template: '<div>anonymous</div>' };
+  const CustomStub = { template: '<p>Contenu personnalisé du composant de substitution</p>' };
+  const Component = {
+    render() {
+      return h(AnonymousComponent);
+    },
+  };
+
+  const wrapper = mount(Component, {
+    global: {
+      stubs: [{ component: AnonymousComponent, stub: CustomStub }],
+    },
+  });
+
+  expect(wrapper.html()).toEqual('<p>Contenu personnalisé du composant de substitution</p>');
+});
+```
+
+`component` peut aussi être un nom, et ces entrées peuvent être mélangées avec des chaînes de caractères&nbsp;:
+
+```js
+mount(Component, {
+  global: {
+    stubs: ['Foo', { component: 'Bar', stub: true }, { component: Baz, stub: false }],
+  },
+});
+```
+
+Quand un composant correspond à la fois à une définition et à un nom, la définition est utilisée, quel que soit l'endroit où chacun est déclaré (`mount` ou `config.global.stubs`). Pour une même définition, la valeur passée à `mount` remplace celle de `config.global.stubs`.
 
 ### shallow
 
@@ -1983,7 +2022,7 @@ type GlobalMountOptions = {
   provide?: Record<any, any>
   components?: Record<string, Component | object>
   directives?: Record<string, Directive>
-  stubs?: Stubs = Record<string, boolean | Component> | Array<string>
+  stubs?: Stubs = Record<string, boolean | Component> | Array<string | { component: Component | string, stub: boolean | Component }>
   renderStubDefaultSlot?: boolean
 }
 ```
