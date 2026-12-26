@@ -3,6 +3,7 @@ import {
   defineComponent,
   h,
   nextTick,
+  onMounted,
   onUnmounted,
   ref,
   watchEffect
@@ -67,6 +68,29 @@ describe('mount: general tests', () => {
 
     expect(effect.mock.calls).toEqual([[0]])
     expect(unmounted).toHaveBeenCalledTimes(1)
+  })
+
+  it('can mount another component after a failed mount whose unmount hook throws', () => {
+    const cleanup = vi.fn()
+    const ThrowingComponent = defineComponent({
+      setup() {
+        onMounted(() => {
+          throw new Error('mount failed')
+        })
+        onUnmounted(() => {
+          throw new Error('unmount failed')
+        })
+        onUnmounted(cleanup)
+        return () => h('div')
+      }
+    })
+
+    expect(() => mount(ThrowingComponent)).toThrow('mount failed')
+    expect(cleanup).toHaveBeenCalledTimes(1)
+
+    const wrapper = mount(Hello)
+
+    expect(wrapper.text()).toContain('Hello')
   })
 
   it('should not warn on readonly hasOwnProperty when mounting a component', () => {

@@ -126,23 +126,23 @@ export function mount(
 
   try {
     app.mount(el)
+
+    if (errorsOnMount.length) {
+      // Vue finished mounting despite the captured error, so tear down the app.
+      // The error handler is still ours here: an error thrown by an unmount hook
+      // would otherwise interrupt Vue's flush and break the next mounts.
+      try {
+        app.unmount()
+      } catch {
+        // A teardown error must not replace the original mount error.
+      }
+      throw errorsOnMount[0]
+    }
   } catch (error) {
     el.remove()
     throw error
   } finally {
     app.config.errorHandler = originalErrorHandler
-  }
-
-  if (errorsOnMount.length) {
-    // Vue finished mounting despite the captured error, so tear down the app.
-    try {
-      app.unmount()
-    } catch {
-      // A teardown error must not replace the original mount error.
-    } finally {
-      el.remove()
-    }
-    throw errorsOnMount[0]
   }
 
   const appRef = componentRef.value! as ComponentPublicInstance
