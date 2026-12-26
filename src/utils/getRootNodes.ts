@@ -1,4 +1,5 @@
 import { isNotNullOrUndefined } from '../utils'
+import * as Vue from 'vue'
 import type { ComponentInternalInstance, VNode, VNodeArrayChildren } from 'vue'
 import { ShapeFlags } from './vueShared'
 
@@ -11,20 +12,27 @@ export interface VaporInstance {
 type VaporBlock =
   | Node
   | VaporInstance
-  | { nodes: VaporBlock; placeholder?: Node; anchor?: Node; __vf?: number }
+  | { nodes: VaporBlock; placeholder?: Node; anchor?: Node }
   | VaporBlock[]
   | null
 
-function stopsCssComponentRootTraversal(block: { __vf?: number }): boolean {
-  // Vue 3.6.0-rc.20's internal Vapor fragment flags.
-  const ForFragment = 1 << 3
-  const SlotOutlet = 1 << 7
-  const FlattenedSlot = 1 << 10
-  const flags = block.__vf ?? 0
-  // Transition marks both native and VDOM-backed outlets as flattened.
-  return !!(
-    flags & ForFragment ||
-    (flags & SlotOutlet && !(flags & FlattenedSlot))
+function getVaporFragmentPredicate(name: string) {
+  return name in Vue
+    ? (Reflect.get(Vue, name) as (block: unknown) => boolean)
+    : undefined
+}
+
+const isForFragment = getVaporFragmentPredicate('isForFragment')
+const isSlotOutletFragment = getVaporFragmentPredicate('isSlotOutletFragment')
+const isFlattenedSlotFragment = getVaporFragmentPredicate(
+  'isFlattenedSlotFragment'
+)
+
+function stopsCssComponentRootTraversal(block: VaporBlock): boolean {
+  return (
+    isForFragment?.(block) === true ||
+    (isSlotOutletFragment?.(block) === true &&
+      isFlattenedSlotFragment?.(block) === false)
   )
 }
 
