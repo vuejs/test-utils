@@ -852,12 +852,12 @@ describe('Vapor component discovery', () => {
     )
     const createComponent = Reflect.get(Vue, 'createComponent') as (
       component: typeof Child,
-      props: Record<string, () => string>
+      props: { class: string }
     ) => unknown
     const root = mount(
       {
         __vapor: true,
-        setup: () => createComponent(Child, { class: () => 'fallthrough' })
+        setup: () => createComponent(Child, { class: 'fallthrough' })
       },
       { experimentalVapor: true }
     )

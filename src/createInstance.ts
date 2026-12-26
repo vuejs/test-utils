@@ -183,9 +183,17 @@ function createVaporInstance(
 
   // Vue 3.5 and Node builds have no native Vapor renderer.
   const createVaporApp = Reflect.get(Vue, 'createVaporApp') as
-    | ((root: object, props: object) => App)
+    | ((root: object) => App)
     | undefined
-  if (!createVaporApp)
+  const createComponent = Reflect.get(Vue, 'createComponent') as
+    | ((
+        component: ConcreteComponent,
+        props: () => object
+      ) => {
+        exposed: Record<string, unknown> | null
+      })
+    | undefined
+  if (!createVaporApp || !createComponent)
     throw new Error(
       'experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp'
     )
@@ -197,9 +205,17 @@ function createVaporInstance(
   const usesStubs = options.shallow || Object.values(stubs).some(Boolean)
 
   const props = createMountProps(options)
-  // As in a compiled v-bind="props", one dynamic source tracks both new keys
-  // and existing values, without treating listener props as getters.
-  const app = createVaporApp(originalComponent, { $: [() => props] })
+  // Vue copies app root props once. Pass a reactive v-bind source to the
+  // mounted component through a Vapor root, so setProps updates it in place.
+  const root: ComponentOptions = {
+    __vapor: true,
+    setup(_, { expose }) {
+      const child = createComponent(originalComponent, () => ({ ...props }))
+      expose(child.exposed ?? {})
+      return child
+    }
+  }
+  const app = createVaporApp(root)
   const global = mergeGlobalProperties(options.global)
   if (usesStubs) {
     const stubOptions = {
@@ -208,7 +224,7 @@ function createVaporInstance(
       shallow: options.shallow,
       renderStubDefaultSlot: false
     }
-    if (!installVaporStubs(app, stubOptions)) {
+    if (!installVaporStubs(app, stubOptions, app._component)) {
       throw new Error(
         'Vapor stubs and shallow mounting require a Vue development build with Vapor stubbing support'
       )

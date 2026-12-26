@@ -57,6 +57,14 @@ export type ObservedVaporInstance = VaporInstance & {
 // Explicit interop lets descendants and their parents belong to either renderer.
 export type ObservedChild = ObservedVaporInstance | ComponentInternalInstance
 
+export function getVaporMountRoot(app: App): ObservedVaporInstance | null {
+  // The synthetic app root renders exactly the component under test.
+  const instance = app._instance
+  if (!isVaporInstance(instance) || !isVaporInstance(instance.block))
+    return null
+  return instance.block as ObservedVaporInstance
+}
+
 type VaporDevtoolsState = {
   // Set when the hook receives app:init for this mount. Keep it after unmount
   // so emitted() returns empty history rather than throwing.
@@ -118,8 +126,7 @@ export function findDiscoveryOwnerOfVaporNode(
         owner = owner.parent as ObservedChild | null
       }
       if (owner) return owner
-      const root = app._instance as ObservedChild | null
-      if (root && isVaporInstance(root)) vaporRoot ??= root
+      vaporRoot ??= getVaporMountRoot(app) ?? undefined
     }
   }
   return vaporRoot
@@ -142,7 +149,7 @@ export function emitted<T = unknown>(
 export function emittedVapor<T>(
   app: App,
   eventName?: string,
-  instance: object | null = app._instance
+  instance: object | null = getVaporMountRoot(app)
 ) {
   const state = vaporApps.get(app)
   if (!state?.supported) {
@@ -162,12 +169,11 @@ export function emittedVapor<T>(
 
 export function listenToVaporNativeEvents(app: App, roots: Node[]) {
   const state = vaporApps.get(app)
-  const instance = app._instance
+  const instance = getVaporMountRoot(app)
   const element = singleElementRoot(roots)
   if (!state?.supported || !instance || !element) return
 
-  // The app retains the root definition, even though its generic type omits emits.
-  const { emits } = app._component as ComponentOptions
+  const { emits } = instance.type as ComponentOptions
   const cleanup = attachNativeListeners(element, emits, (name, args) => {
     if (state.history) recordVaporEvent(state.history, instance, name, args)
   })

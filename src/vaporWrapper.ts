@@ -19,6 +19,7 @@ import {
   type ObservedVaporInstance,
   emittedVapor,
   getVaporAppDescendants,
+  getVaporMountRoot,
   listenToVaporNativeEvents
 } from './emit'
 import { createWrapperError } from './errorWrapper'
@@ -287,8 +288,7 @@ export class VaporWrapper<
       this.state = state
       this.vm = vm
       // Vue can omit _instance without DevTools; CSS DOM queries still work.
-      const instance = app._instance
-      this.discoveryScope = isVaporInstance(instance) ? instance : null
+      this.discoveryScope = getVaporMountRoot(app)
       // Only the mount root records native events, on the eligible DOM root at mount time.
       listenToVaporNativeEvents(app, this.getRootNodes())
       app.onUnmount(() => {
@@ -461,8 +461,8 @@ export class VaporWrapper<
   #dispatchEvent(eventName: string, ...args: unknown[]): Promise<void> {
     const state = this.state
     if (state.isRoot && !state.mounted) return nextTick()
-    const instance = state.isRoot ? state.app._instance : state.child
-    if (!isVaporInstance(instance)) {
+    const instance = state.isRoot ? getVaporMountRoot(state.app) : state.child
+    if (!instance) {
       throw new Error(
         'Vapor emit() and setValue() require a Vue development build or a production build with DevTools enabled'
       )

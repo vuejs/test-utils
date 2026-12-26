@@ -45,7 +45,8 @@ export function installVaporStubs(
   }: Pick<
     CreateStubComponentsTransformerConfig,
     'stubs' | 'shallow' | 'renderStubDefaultSlot'
-  >
+  >,
+  mountRoot?: App['_component']
 ) {
   if (!installVaporComponentTransform) return false
 
@@ -151,6 +152,8 @@ export function installVaporStubs(
     WeakMap<ConcreteComponent, ConcreteComponent>
   >()
   installVaporComponentTransform(app, (type, owner) => {
+    // The synthetic mount root renders the component under test, not a stub.
+    if (mountRoot && owner?.type === mountRoot) return type
     const key = owner ?? app
     let byType = cache.get(key)
     if (!byType) cache.set(key, (byType = new WeakMap()))
