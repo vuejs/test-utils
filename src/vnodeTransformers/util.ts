@@ -37,12 +37,13 @@ const dispatchVNodeTransformer: VNodeArgsTransformerFn = (args, instance) => {
   const vdomOwner = instance ?? getCurrentInstance()
   // Vapor render effects set Vue's live currentInstance, which
   // getCurrentInstance() excludes. Vue 3.5 doesn't export this binding.
-  const current = vdomOwner
-    ? undefined
-    : (Reflect.get(Vue, 'currentInstance') as
-        | (NonNullable<InstanceArgsType> & { vapor?: boolean })
-        | null
-        | undefined)
+  const current =
+    vdomOwner || !('currentInstance' in Vue)
+      ? undefined
+      : (Reflect.get(Vue, 'currentInstance') as
+          | (NonNullable<InstanceArgsType> & { vapor?: boolean })
+          | null
+          | undefined)
   const vaporOwner = current?.vapor ? current : null
   const owner = vdomOwner ?? vaporOwner
   // vnodes created outside of any component (event handlers, async callbacks)
