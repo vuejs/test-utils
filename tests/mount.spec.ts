@@ -3,6 +3,7 @@ import {
   defineComponent,
   h,
   nextTick,
+  onMounted,
   onUnmounted,
   ref,
   watchEffect
@@ -70,17 +71,22 @@ describe('mount: general tests', () => {
   })
 
   it('can mount another component after a failed mount whose unmount hook throws', () => {
+    const cleanup = vi.fn()
     const ThrowingComponent = defineComponent({
-      mounted() {
-        throw new Error('mount failed')
-      },
-      unmounted() {
-        throw new Error('unmount failed')
-      },
-      render: () => h('div')
+      setup() {
+        onMounted(() => {
+          throw new Error('mount failed')
+        })
+        onUnmounted(() => {
+          throw new Error('unmount failed')
+        })
+        onUnmounted(cleanup)
+        return () => h('div')
+      }
     })
 
     expect(() => mount(ThrowingComponent)).toThrow('mount failed')
+    expect(cleanup).toHaveBeenCalledTimes(1)
 
     const wrapper = mount(Hello)
 
