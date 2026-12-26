@@ -1,8 +1,8 @@
 import type { VTUVNodeTypeTransformer } from './util'
 import { isKeepAlive, isRootComponent, isTeleport } from './util'
 import type {
+  App,
   Component,
-  ComponentObjectPropsOptions,
   ComponentOptions,
   ComponentPropsOptions,
   ConcreteComponent,
@@ -26,7 +26,7 @@ import {
   getComponentRegisteredName
 } from '../utils/componentName'
 import { config } from '../config'
-import { registerStub } from '../stubs'
+import { registerStub, stubDefinitions } from '../stubs'
 
 export type CustomCreateStub = (params: {
   name: string
@@ -40,11 +40,9 @@ interface StubOptions {
   renderStubDefaultSlot?: boolean
 }
 
-const normalizeStubProps = (props: ComponentPropsOptions) => {
-  // props are always normalized to object syntax
-  const $props = props as unknown as ComponentObjectPropsOptions
-  return Object.keys($props).reduce((acc, key) => {
-    const value: unknown = $props[key]
+export const normalizeStubProps = (props: Record<string, unknown>) => {
+  return Object.keys(props).reduce((acc, key) => {
+    const value = props[key]
     if (typeof value === 'symbol') {
       return { ...acc, [key]: [value?.toString()] }
     }
@@ -71,7 +69,7 @@ const canStringify = (value: object): boolean => {
 }
 
 // Collect props from `extends` and `mixins` too, with the same precedence as Vue
-const resolveStubProps = (
+export const resolveStubProps = (
   options: ComponentOptions,
   resolved: Record<string, unknown> = {}
 ): ComponentPropsOptions => {
@@ -109,47 +107,44 @@ type ReuseStub = (
   generate: () => StubbedType
 ) => StubbedType
 
-const createDefaultStub = (
+export const resolveBuiltInStub = (
   kebabTag: string,
-  predicate: (type: any) => boolean,
-  type: any,
-  stubs: Record<string, boolean | Component>,
-  reuseStub: ReuseStub
+  stubs: Record<string, boolean | Component>
 ) => {
   const pascalTag = kebabToPascalCase(kebabTag)
-  if (predicate(type) && (pascalTag in stubs || kebabTag in stubs)) {
-    if (kebabTag in stubs && stubs[kebabTag] === false) return type
-    if (pascalTag in stubs && stubs[pascalTag] === false) return type
-
-    if (stubs[kebabTag] === true || stubs[pascalTag] === true) {
-      return reuseStub(type, kebabTag, () =>
-        createStub({
-          name: kebabTag,
-          type,
-          renderStubDefaultSlot: true
-        })
-      )
-    }
-
-    // A custom component was provided as the stub value, e.g.
-    // `stubs: { Teleport: TeleportStub }`. Return it as-is instead of a
-    // copy: built-ins like Teleport bypass the transformation cache, so a
-    // stable type reference is what keeps Vue from unmounting and
-    // remounting the stubbed subtree on every re-render. registerStub
-    // keeps `findComponent(customStub)` working.
-    const customStub = stubs[pascalTag] ?? stubs[kebabTag]
-    if (isComponent(customStub)) {
-      registerStub({ source: type, stub: customStub })
-      return customStub
-    }
-  }
+  const kebab = stubs[kebabTag]
+  const pascal = stubs[pascalTag]
+  if (kebab === false || pascal === false) return false
+  if (kebab === true || pascal === true) return true
+  return pascal ?? kebab
 }
 
-export const createStub = ({
-  name,
-  type,
-  renderStubDefaultSlot
-}: StubOptions) => {
+// Give each replacement its own identity so lookup can map it to the original
+// child, even when the same custom stub is used for more than one child.
+export function copyStub(
+  stub: ConcreteComponent,
+  vapor?: boolean
+): ConcreteComponent {
+  const unwrapped = unwrapLegacyVueExtendComponent(stub)
+  if (!isFunctionalComponent(unwrapped)) {
+    const copy = { ...unwrapped }
+    stubDefinitions.set(copy, stub)
+    return copy
+  }
+
+  // A function stub must stay callable. A new function does not inherit
+  // metadata from the original, including declared props and the Vapor marker.
+  const copy: typeof unwrapped = (...args) => unwrapped(...args)
+  if (vapor || '__vapor' in unwrapped) Object.assign(copy, unwrapped)
+  copy.props = unwrapped.props
+  stubDefinitions.set(copy, stub)
+  return copy
+}
+
+const createStub = (
+  { name, type, renderStubDefaultSlot }: StubOptions,
+  recordStub: typeof registerStub
+) => {
   const anonName = 'anonymous-stub'
   const tag = name ? `${hyphenate(name)}-stub` : anonName
 
@@ -188,7 +183,7 @@ export const createStub = ({
   const { __asyncLoader: asyncLoader } = type as ComponentOptions
   if (asyncLoader) {
     asyncLoader().then(() => {
-      registerStub({
+      recordStub({
         source: (type as ComponentOptions).__asyncResolved,
         stub
       })
@@ -209,6 +204,56 @@ const resolveComponentStubByName = (
   }
 }
 
+export function createStubMatcher(stubs: Record<string, Component | boolean>) {
+  // Index configured stub keys, rather than taking the first name registered
+  // for a definition: one component can have more than one app registration.
+  const globalStubKeys = new WeakMap<object, Map<unknown, string>>()
+  return (
+    type: VNodeTypes,
+    registeredName: string | null | undefined,
+    registry: Record<string, Component> | undefined,
+    componentName: string
+  ) => {
+    if (registeredName) {
+      const stub = resolveComponentStubByName(registeredName, stubs)
+      if (stub != null) return { stub, name: registeredName }
+    }
+
+    if (registry) {
+      let stubKeys = globalStubKeys.get(registry)
+      if (!stubKeys) {
+        stubKeys = new Map()
+        for (const stubKey in stubs) {
+          for (const key of [
+            stubKey,
+            capitalize(camelize(stubKey)),
+            hyphenate(stubKey)
+          ]) {
+            stubKeys.set(registry[key], stubKey)
+          }
+        }
+        globalStubKeys.set(registry, stubKeys)
+      }
+      const key = stubKeys.get(type)
+      if (key) return { stub: stubs[key], name: key }
+    }
+
+    let stub = componentName
+      ? resolveComponentStubByName(componentName, stubs)
+      : undefined
+    let name = componentName
+    // Fall back to the name declared by the component, as `componentName` is the
+    // import name when a VDOM component is imported in script setup.
+    // The name inferred from its file (`__name`) is left out: it could match a
+    // stub enabled by default, like `transition` for a `Transition.vue` file.
+    if (stub == null && isObjectComponent(type) && type.name) {
+      stub = resolveComponentStubByName(type.name, stubs)
+      name = type.name
+    }
+    return { stub, name: (stub && name) || registeredName || componentName }
+  }
+}
+
 export interface CreateStubComponentsTransformerConfig {
   rootComponents: {
     // Component which has been passed to mount. For functional components it contains a wrapper
@@ -219,37 +264,24 @@ export interface CreateStubComponentsTransformerConfig {
   stubs?: Record<string, Component | boolean>
   shallow?: boolean
   renderStubDefaultSlot: boolean
+  stubApp?: App
+  // Records stubs for this VDOM app without native stub rendering rules.
+  registryApp?: App
 }
 
 export function createStubComponentsTransformer({
   rootComponents,
   stubs = {},
   shallow = false,
-  renderStubDefaultSlot = false
+  renderStubDefaultSlot = false,
+  stubApp,
+  registryApp
 }: CreateStubComponentsTransformerConfig): VTUVNodeTypeTransformer {
-  // `app.component()` registrations (e.g. from a plugin) can use a key that
-  // differs from the component name, like naive-ui's `NButton` (name `Button`)
-  const globalStubKeys = new WeakMap<object, Map<unknown, string>>()
-  const getGlobalStubKey = (
-    registry: Record<string, Component>,
-    type: VNodeTypes
-  ) => {
-    let stubKeys = globalStubKeys.get(registry)
-    if (!stubKeys) {
-      stubKeys = new Map()
-      for (const stubKey in stubs) {
-        for (const key of [
-          stubKey,
-          capitalize(camelize(stubKey)),
-          hyphenate(stubKey)
-        ]) {
-          stubKeys.set(registry[key], stubKey)
-        }
-      }
-      globalStubKeys.set(registry, stubKeys)
-    }
-    return stubKeys.get(type)
-  }
+  // Without an app, stubs go to the registry shared by every VDOM mount.
+  const app = stubApp ?? registryApp
+  const recordStub: typeof registerStub = replacement =>
+    registerStub(replacement, app)
+  const matchStub = createStubMatcher(stubs)
 
   // Vue remounts a component when its type changes, so parents resolving a
   // component to the same stub must share the generated one. The key is the
@@ -273,16 +305,26 @@ export function createStubComponentsTransformer({
   }
 
   return function componentsTransformer(type, instance) {
-    for (const tag in DEFAULT_STUBS) {
-      const predicate = DEFAULT_STUBS[tag as keyof typeof DEFAULT_STUBS]
-      const defaultStub = createDefaultStub(
-        tag,
-        predicate,
-        type,
-        stubs,
-        reuseStub
-      )
-      if (defaultStub) return defaultStub
+    let builtIn: keyof typeof DEFAULT_STUBS | undefined
+    for (const key in DEFAULT_STUBS) {
+      const tag = key as keyof typeof DEFAULT_STUBS
+      if (!DEFAULT_STUBS[tag](type)) continue
+      builtIn = tag
+      const stub = resolveBuiltInStub(tag, stubs)
+      if (stub === false) return type
+      if (stub === true) {
+        return reuseStub(type, tag, () =>
+          createStub(
+            { name: tag, type, renderStubDefaultSlot: true },
+            recordStub
+          )
+        )
+      }
+      if (isComponent(stub)) {
+        // VDOM built-ins bypass the cache. Reuse the type to avoid remounts.
+        recordStub({ source: type, stub })
+        return stub
+      }
     }
 
     // Don't stub root components
@@ -290,72 +332,21 @@ export function createStubComponentsTransformer({
       return type
     }
 
-    const registeredName = getComponentRegisteredName(instance, type)
-    const componentName = getComponentName(instance, type)
-
-    let stub = null
-    let name = null
-
-    // Prio 1 using the key in locally registered components in the parent
-    if (registeredName) {
-      stub = resolveComponentStubByName(registeredName, stubs)
-      if (stub) {
-        name = registeredName
-      }
-    }
-
-    // Prio 2 using the key in globally registered components
-    // (an app context built by hand can lack the registry, which Vue tolerates)
-    if (stub == null && instance?.appContext.components) {
-      const globalStubKey = getGlobalStubKey(
-        instance.appContext.components,
-        type
-      )
-      if (globalStubKey) {
-        stub = stubs[globalStubKey]
-        name = globalStubKey
-      }
-    }
-
-    // Prio 3 using the name attribute in the component
-    if (stub == null && componentName) {
-      stub = resolveComponentStubByName(componentName, stubs)
-      if (stub) {
-        name = componentName
-      }
-    }
-
-    // Prio 4 using the name declared by the component, as `componentName` is the
-    // import name when the component is imported in script setup.
-    // The name inferred from its file (`__name`) is left out: it could match a
-    // stub enabled by default, like `transition` for a `Transition.vue` file.
-    if (stub == null && isObjectComponent(type) && type.name) {
-      stub = resolveComponentStubByName(type.name, stubs)
-      if (stub) {
-        name = type.name
-      }
-    }
+    const { stub, name } = matchStub(
+      type,
+      getComponentRegisteredName(instance, type),
+      instance?.appContext.components,
+      getComponentName(instance, type)
+    )
 
     // case 2: custom implementation
     if (isComponent(stub)) {
-      const customStub = stub
-      return reuseStub(type, customStub, () => {
-        const unwrappedStub = unwrapLegacyVueExtendComponent(customStub)
-        const stubFn = isFunctionalComponent(unwrappedStub)
-          ? unwrappedStub
-          : null
-
-        // Edge case: stub is component, we will not render stub but instead will create
-        // a new "copy" of stub component definition, but we want user still to be able
-        // to find our component by stub definition, so we register it manually
-        registerStub({ source: type, stub: customStub })
-
-        const specializedStubComponent: ConcreteComponent = stubFn
-          ? (...args) => stubFn(...args)
-          : { ...unwrappedStub }
-        specializedStubComponent.props = unwrappedStub.props
-
-        return specializedStubComponent
+      return reuseStub(type, stub, () => {
+        // The VNode transformer records the copy for every registry. A per-app
+        // registry skips the custom stub itself, so a real instance of it
+        // rendered elsewhere does not match the original (see stubDefinitions).
+        if (!app) recordStub({ source: type, stub })
+        return copyStub(stub)
       })
     }
 
@@ -364,27 +355,28 @@ export function createStubComponentsTransformer({
       return type
     }
 
-    // we return a stub by matching Vue's `h` function
-    // where the signature is h(Component, props, slots)
-    // case 1: default stub
     if (stub === true || shallow) {
-      // Set name when using shallow without stub
-      const stubName = name || registeredName || componentName
-
       return reuseStub(
         type,
-        stubName,
+        name,
         () =>
           config.plugins.createStubs?.({
-            name: stubName,
+            name,
             component: type,
-            registerStub
+            registerStub: recordStub
           }) ??
-          createStub({
-            name: stubName,
-            type,
-            renderStubDefaultSlot
-          })
+          createStub(
+            {
+              name,
+              type,
+              // Native mounts don't inherit the automatic VDOM transition stubs.
+              renderStubDefaultSlot:
+                renderStubDefaultSlot ||
+                (!!stubApp &&
+                  (builtIn === 'transition' || builtIn === 'transition-group'))
+            },
+            recordStub
+          )
       )
     }
 

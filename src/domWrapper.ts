@@ -1,12 +1,27 @@
-import { Fragment, type VNode } from 'vue'
+import {
+  type App,
+  type ComponentInternalInstance,
+  Fragment,
+  type VNode
+} from 'vue'
 import { config } from './config'
 import BaseWrapper from './baseWrapper'
 import type WrapperLike from './interfaces/wrapperLike'
 import { WrapperType, registerFactory } from './wrapperFactory'
-import type { RefSelector, VueElement } from './types'
+import { type ObservedChild, findDiscoveryOwnerOfVaporNode } from './emit'
+import type {
+  FindAllComponentsSelector,
+  RefSelector,
+  VueElement
+} from './types'
 import { isRefSelector } from './utils'
 import { createWrapperError } from './errorWrapper'
-import { getRootNodes } from './utils/getRootNodes'
+import {
+  getRootNodes,
+  getVaporRootNodes,
+  isVaporInstance
+} from './utils/getRootNodes'
+import { matchingRoots } from './utils/find'
 import { isElement } from './utils/isElement'
 import { looseEqual } from './utils/vueShared'
 
@@ -30,16 +45,26 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
     )
   }
 
-  // the anchor has no component reference, walk up from a root element
+  // The functional component that renders this fragment. The anchor has no
+  // component reference, so walk up from something inside the fragment: a root
+  // element's owner or, when every root is Vapor DOM (which has no owner), a
+  // child's instance. The instance's subTree stays current across re-renders;
+  // this.subTree is the fragment as it was when the wrapper was created.
   private getFragmentComponent() {
     const rootElement = getRootNodes(this.subTree!).find(isElement) as
       | VueElement
       | undefined
-    let component = rootElement?.__vueParentComponent
-    while (component && component.subTree.el !== this.element) {
-      component = component.parent ?? undefined
+    let component: ObservedChild | null | undefined =
+      rootElement?.__vueParentComponent ??
+      (this.subTree!.children as VNode[]).find(child => child?.component)
+        ?.component
+    while (
+      component &&
+      (isVaporInstance(component) || component.subTree.el !== this.element)
+    ) {
+      component = component.parent as ObservedChild | null
     }
-    return component
+    return (component ?? undefined) as ComponentInternalInstance | undefined
   }
 
   getRootNodes() {
@@ -55,10 +80,39 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
       return this.getFragmentComponent()
     }
     let component = this.element.__vueParentComponent
-    while (component?.parent?.vnode.el === this.element) {
-      component = component.parent
+    while (component?.parent?.vnode?.el === this.element) {
+      component = component.parent as ComponentInternalInstance
     }
     return component
+  }
+
+  // Where a component lookup starts, first match wins:
+  //
+  //   own component (getCurrentComponent)        VDOM elements, refs
+  //   -> nearest DOM ancestor's owner            Vapor DOM inside a VDOM parent
+  //   -> mount container's app root              Vapor child or native Vapor root
+  //   -> owner found via the Vapor index         DOM inside an indexed Vapor root
+  //
+  // Starting higher up can return siblings. The VDOM walk uses ownsComponent()
+  // to filter them out; the native index filters by this element before ranking.
+  // Refs never use the fallbacks, so a sibling's refs stay hidden.
+  protected getDiscoveryComponent(): ObservedChild | undefined {
+    const component = this.getCurrentComponent()
+    if (component) return component
+    for (
+      let parent = this.element.parentElement as VueElement | null;
+      parent;
+      parent = parent.parentElement as VueElement | null
+    ) {
+      if (parent.__vueParentComponent) return parent.__vueParentComponent
+      // A Vapor root is a scope for the app's index, not a VNode search start.
+      const root = (parent as { __vue_app__?: App }).__vue_app__?._instance as
+        | ObservedChild
+        | null
+        | undefined
+      if (root) return root
+    }
+    return findDiscoveryOwnerOfVaporNode(this.element)
   }
 
   find<K extends keyof HTMLElementTagNameMap>(
@@ -89,9 +143,32 @@ export class DOMWrapper<NodeType extends Node> extends BaseWrapper<NodeType> {
       : []
   }
 
-  protected ownsComponent(wrapper: WrapperLike): boolean {
-    // the current component is the functional one, so results are already scoped
-    return this.hasFragmentRoot || this.element.contains(wrapper.element)
+  protected ownsComponent(
+    component: ObservedChild,
+    wrapper: Pick<WrapperLike, 'element'>,
+    selector: FindAllComponentsSelector
+  ): boolean {
+    // The search started from the fragment's own component: already scoped.
+    if (this.hasFragmentRoot && this.getFragmentComponent()) return true
+    // Otherwise it started from an ancestor (see getDiscoveryComponent), so
+    // keep only matches rendered inside this node or the fragment's roots.
+    const roots = this.hasFragmentRoot ? this.getRootNodes() : [this.element]
+    // A Vapor child has no single element: it can render several roots, only
+    // an anchor, or, when empty, nothing but the anchor Vue inserts for interop.
+    const anchor = (component as { interopVNode?: VNode }).interopVNode
+      ?.anchor as Node | null | undefined
+    // A CSS match is owned through a root that matched, not any root. Use
+    // the bound find() used, so both agree on which roots count.
+    const nodes = !isVaporInstance(component)
+      ? [wrapper.element]
+      : typeof selector === 'string'
+        ? matchingRoots(
+            component,
+            selector,
+            this.getDiscoveryComponent()?.parent as ObservedChild | null
+          )
+        : [...getVaporRootNodes(component), ...(anchor ? [anchor] : [])]
+    return nodes.some(node => roots.some(root => root.contains(node)))
   }
 
   private async setChecked(checked = true) {

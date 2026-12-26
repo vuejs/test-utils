@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "target": "es2017",
     "lib": ["DOM", "ES2020"],
     "skipLibCheck": true
   }

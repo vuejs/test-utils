@@ -5,6 +5,7 @@ import type {
   ConcreteComponent,
   DefineComponent
 } from 'vue'
+import * as Vue from 'vue'
 import type { VNode } from 'vue'
 import {
   Comment,
@@ -22,7 +23,8 @@ import {
   withCtx
 } from 'vue'
 
-import type { MountingOptions, Slot } from './types'
+import type { GlobalMountOptions, MountingOptions, Slot } from './types'
+import { config } from './config'
 import {
   getComponentsFromStubs,
   getDirectivesFromStubs,
@@ -34,8 +36,9 @@ import {
   mergeGlobalProperties
 } from './utils'
 import { processSlot } from './utils/compileSlots'
+import { camelize, capitalize } from './utils/vueShared'
 import { attachEmitListener } from './emit'
-import { registerStub } from './stubs'
+import { registerStub, rendersVapor } from './stubs'
 import {
   isLegacyFunctionalComponent,
   unwrapLegacyVueExtendComponent
@@ -47,15 +50,19 @@ import {
 import type { CreateStubComponentsTransformerConfig } from './vnodeTransformers/stubComponentsTransformer'
 import { createStubComponentsTransformer } from './vnodeTransformers/stubComponentsTransformer'
 import { createStubDirectivesTransformer } from './vnodeTransformers/stubDirectivesTransformer'
+import { installVaporStubs } from './vnodeTransformers/vaporComponentTransform'
 
-const MOUNT_OPTIONS: ReadonlyArray<keyof MountingOptions<any>> = [
+const MOUNT_OPTIONS: ReadonlyArray<
+  keyof MountingOptions<any> | 'experimentalVapor'
+> = [
   'attachTo',
   'attrs',
   'data',
   'props',
   'slots',
   'global',
-  'shallow'
+  'shallow',
+  'experimentalVapor'
 ] as const
 
 function getInstanceOptions(
@@ -77,14 +84,194 @@ function getInstanceOptions(
   return resultOptions
 }
 
-// implementation
+function createMountProps(options?: MountingOptions<any>) {
+  return shallowReactive<Record<string, unknown>>({
+    ...options?.attrs,
+    ...options?.propsData,
+    ...options?.props
+  })
+}
+
+function validateVaporMountOptions(
+  options: MountingOptions<any> & Record<string, any>
+) {
+  // Validate only explicit options; Vapor ignores inherited VDOM-only defaults.
+  const mountGlobal = options.global ?? {}
+  const unsupported = [
+    ...Object.keys(options).filter(
+      key =>
+        options[key] !== undefined &&
+        ![
+          'experimentalVapor',
+          'attachTo',
+          'attrs',
+          'props',
+          'propsData',
+          'global',
+          'shallow'
+        ].includes(key)
+    ),
+    mountGlobal.mixins?.length && 'global.mixins',
+    Object.keys(mountGlobal.mocks ?? {}).length && 'global.mocks',
+    mountGlobal.renderStubDefaultSlot && 'global.renderStubDefaultSlot',
+    // Vapor directives are functions; VDOM object directives would be skipped.
+    Object.values(mountGlobal.directives ?? {}).some(
+      directive => typeof directive !== 'function'
+    ) && 'global.directives',
+    mountGlobal.stubs &&
+      Object.keys(getDirectivesFromStubs(mountGlobal.stubs)).length > 0 &&
+      'global.stubs (directives)'
+  ].filter(Boolean)
+  if (unsupported.length) {
+    throw new Error(
+      `Vapor mounting does not support: ${unsupported.join(', ')}`
+    )
+  }
+}
+
+// Stubs installed by Test Utils itself, not by users: no warning for these.
+const DEFAULT_CONFIG_STUBS = new Set(['transition', 'transition-group'])
+
+// Lists user-set config.global defaults that Vapor mounts skip.
+export function getIgnoredVaporGlobalDefaults(
+  configGlobal: GlobalMountOptions
+): string[] {
+  const stubs = configGlobal.stubs ?? {}
+  const stubEntries = Array.isArray(stubs)
+    ? stubs.map(name => [name, true] as const)
+    : Object.entries(stubs)
+  return [
+    configGlobal.mixins?.length && 'mixins',
+    Object.keys(configGlobal.mocks ?? {}).length && 'mocks',
+    stubEntries.some(
+      ([name, stub]) =>
+        stub && !(stub === true && DEFAULT_CONFIG_STUBS.has(name))
+    ) && 'stubs',
+    configGlobal.renderStubDefaultSlot && 'renderStubDefaultSlot'
+  ].filter((key): key is string => typeof key === 'string')
+}
+
+let hasWarnedIgnoredVaporGlobalDefaults = false
+
+// Shared setup files often set these for VDOM tests; say so once, not per mount.
+function warnIgnoredVaporGlobalDefaults() {
+  if (hasWarnedIgnoredVaporGlobalDefaults) return
+  const ignored = getIgnoredVaporGlobalDefaults(config.global)
+  if (!ignored.length) return
+  hasWarnedIgnoredVaporGlobalDefaults = true
+  console.warn(
+    `Vapor mounting ignores VDOM-only defaults set in config.global: ${ignored.join(', ')}. They still apply to VDOM mounts.`
+  )
+}
+
+function createVaporInstance(
+  originalComponent: ConcreteComponent,
+  options: MountingOptions<any> & Record<string, any>
+) {
+  const setup =
+    typeof originalComponent === 'function'
+      ? originalComponent
+      : originalComponent.setup
+  // Vapor crashes when mounting an async setup without <Suspense>. As for
+  // VDOM, async setup must be mounted inside a <Suspense> parent instead.
+  if (setup?.constructor.name === 'AsyncFunction') {
+    throw new Error(
+      'Async Vapor setup is not supported by mount(); mount it inside <Suspense> instead'
+    )
+  }
+  validateVaporMountOptions(options)
+
+  // Vue 3.5 and Node builds have no native Vapor renderer.
+  const createVaporApp = Reflect.get(Vue, 'createVaporApp') as
+    | ((root: object) => App)
+    | undefined
+  const createComponent = Reflect.get(Vue, 'createComponent') as
+    | ((
+        component: ConcreteComponent,
+        props: () => object
+      ) => {
+        exposed: Record<string, unknown> | null
+      })
+    | undefined
+  if (!createVaporApp || !createComponent)
+    throw new Error(
+      'experimentalVapor requires a Vue 3.6 ESM build exporting createVaporApp'
+    )
+  warnIgnoredVaporGlobalDefaults()
+
+  // VDOM-only defaults (including its automatic transition stubs) do not
+  // spill over into an explicitly native mount.
+  const stubs = getComponentsFromStubs(options.global?.stubs ?? {})
+  const usesStubs = options.shallow || Object.values(stubs).some(Boolean)
+
+  const props = createMountProps(options)
+  // Vue copies app root props once. Pass a reactive v-bind source to the
+  // mounted component through a Vapor root, so setProps updates it in place.
+  const root: ComponentOptions = {
+    __vapor: true,
+    setup(_, { expose }) {
+      const child = createComponent(originalComponent, () => ({ ...props }))
+      expose(child.exposed ?? {})
+      return child
+    }
+  }
+  const app = createVaporApp(root)
+  const global = mergeGlobalProperties(options.global)
+  if (usesStubs) {
+    const stubOptions = {
+      rootComponents: {},
+      stubs,
+      shallow: options.shallow,
+      renderStubDefaultSlot: false
+    }
+    if (!installVaporStubs(app, stubOptions, app._component)) {
+      throw new Error(
+        'Vapor stubs and shallow mounting require a Vue development build with Vapor stubbing support'
+      )
+    }
+    // The hook only owns native Vapor edges. VDOM descendants still create
+    // VNodes, including when they render a Vapor child via interop.
+    installVNodeTransformer(
+      app,
+      createVNodeTransformer({
+        transformers: [
+          createStubComponentsTransformer({ ...stubOptions, stubApp: app })
+        ],
+        vaporApp: app
+      }),
+      false
+    )
+  }
+  configureApp(app, { ...global, mixins: [], stubs: {} })
+
+  // Unresolved template components become plain elements before the hook runs.
+  // Vue tries PascalCase last, so placeholders don't shadow other spellings.
+  for (const [name, stub] of Object.entries(stubs)) {
+    const key = capitalize(camelize(name))
+    if (stub && !app.component(key)) app.component(key, { name })
+  }
+  return { app, props, componentRef: null }
+}
+
 export function createInstance(
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
   inputComponent: DefineComponent<{}, {}, any, any, any, any>,
   options?: MountingOptions<any> & Record<string, any>
 ) {
-  // normalize the incoming component
   const originalComponent = unwrapLegacyVueExtendComponent(inputComponent)
+  const isVapor = !!(originalComponent as any).__vapor
+  const useVapor = !!options?.experimentalVapor
+  if (isVapor && !useVapor) {
+    throw new Error('Mount Vapor components with experimentalVapor: true')
+  }
+  if (useVapor) {
+    if (!isVapor) {
+      throw new Error(
+        'experimentalVapor: true is only supported for Vapor components'
+      )
+    }
+    return createVaporInstance(originalComponent, options)
+  }
   let component: ConcreteComponent
   const instanceOptions = getInstanceOptions(options ?? {})
 
@@ -186,14 +373,8 @@ export function createInstance(
   }
 
   const MOUNT_COMPONENT_REF = 'VTU_COMPONENT'
-  // we define props as reactive so that way when we update them with `setProps`
-  // Vue's reactivity system will cause a rerender.
-  const props = shallowReactive<Record<string, unknown>>({
-    ...options?.attrs,
-    ...options?.propsData,
-    ...options?.props,
-    ref: MOUNT_COMPONENT_REF
-  })
+  const props = createMountProps(options)
+  props.ref = MOUNT_COMPONENT_REF
 
   const global = mergeGlobalProperties(options?.global)
   if (isObjectComponent(component)) {
@@ -283,23 +464,44 @@ export function createInstance(
 
   configureApp(app, global)
 
+  const stubOptions = {
+    rootComponents,
+    stubs: getComponentsFromStubs(global.stubs),
+    shallow: options?.shallow,
+    renderStubDefaultSlot: global.renderStubDefaultSlot
+  }
+  const vaporStubs = { ...stubOptions.stubs }
+  if (!stubOptions.shallow) {
+    // Automatic VDOM transition stubs should not affect native Vapor children.
+    const explicitStubs = getComponentsFromStubs(options?.global?.stubs ?? {})
+    for (const key of ['transition', 'transition-group']) {
+      if (vaporStubs[key] === true && !(key in explicitStubs)) {
+        delete vaporStubs[key]
+      }
+    }
+  }
+  if (stubOptions.shallow || Object.values(vaporStubs).some(Boolean)) {
+    installVaporStubs(app, { ...stubOptions, stubs: vaporStubs })
+  }
   // stubs
   // even if we are using `mount`, we will still
   // stub out Transition and Transition Group by default.
+  // With interop, record stubs for this app alongside its native Vapor
+  // stubs, so lookups never match a stub another mount created.
+  const registryApp = rendersVapor(app) ? app : undefined
+  if (registryApp) {
+    registerStub({ source: originalComponent, stub: component }, registryApp)
+  }
   installVNodeTransformer(
     app,
     createVNodeTransformer({
       transformers: [
-        createStubComponentsTransformer({
-          rootComponents,
-          stubs: getComponentsFromStubs(global.stubs),
-          shallow: options?.shallow,
-          renderStubDefaultSlot: global.renderStubDefaultSlot
-        }),
+        createStubComponentsTransformer({ ...stubOptions, registryApp }),
         createStubDirectivesTransformer({
           directives: getDirectivesFromStubs(global.stubs)
         })
-      ]
+      ],
+      vaporApp: registryApp
     })
   )
 

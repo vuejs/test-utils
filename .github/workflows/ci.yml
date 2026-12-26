@@ -41,6 +41,29 @@ jobs:
       - run: pnpm run vue-tsc
       - run: pnpm run tsc:docs
 
+  vue-3-5:
+    name: Vue 3.5 compatibility
+    if: github.repository == 'vuejs/test-utils'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Use Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - name: Install Vue 3.5
+        env:
+          VUE_VERSION: 3.5.47
+        run: >-
+          pnpm add -DE vue@$VUE_VERSION @vue/compat@$VUE_VERSION
+          @vue/compiler-dom@$VUE_VERSION @vue/compiler-sfc@$VUE_VERSION
+          @vue/server-renderer@$VUE_VERSION
+      - run: pnpm run build
+      - run: pnpm exec vitest run --project jsdom
+
   browser:
     if: github.repository == 'vuejs/test-utils'
     runs-on: ubuntu-latest
