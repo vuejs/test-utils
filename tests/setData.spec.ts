@@ -375,6 +375,27 @@ describe('setData', () => {
     expect(wrapper.text()).toBe('avatar.png')
   })
 
+  it('should keep symbol keys of a plain object replacing null', async () => {
+    const wrapper = mount(
+      defineComponent({
+        template: '<div>{{ range ? [...range].join() : "none" }}</div>',
+        data() {
+          return { range: null as Iterable<number> | null }
+        }
+      })
+    )
+
+    await wrapper.setData({
+      range: {
+        *[Symbol.iterator]() {
+          yield* [1, 2]
+        }
+      }
+    })
+
+    expect(wrapper.text()).toBe('1,2')
+  })
+
   // https://github.com/vuejs/test-utils/issues/2257
   it('should ignore prototype methods when using setData on objects', async () => {
     const wrapper = mount(

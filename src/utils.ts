@@ -96,7 +96,10 @@ export const mergeDeep = (
 
     // Plain objects are copied, so the component does not share them with the test
     target[key] = isMergeable(sourceValue)
-      ? mergeDeep(isObject(targetValue) ? { ...targetValue } : {}, sourceValue)
+      ? mergeDeep(
+          { ...(isObject(targetValue) ? targetValue : sourceValue) },
+          sourceValue
+        )
       : sourceValue
   })
 
