@@ -334,6 +334,68 @@ describe('setData', () => {
     expect(wrapper.vm.getResult()).toStrictEqual(`test2: ${expectedResult}`)
   })
 
+  // https://github.com/vuejs/test-utils/issues/1851
+  it('should keep class instances with inherited methods on setData', async () => {
+    class Model {
+      constructor(readonly id: string) {}
+      getId() {
+        return this.id
+      }
+    }
+    class Photo extends Model {}
+
+    const wrapper = mount(
+      defineComponent({
+        template: '<div>{{ slide.photo.getId() }} {{ slide.index }}</div>',
+        data() {
+          return { slide: { photo: new Photo('a'), index: 1 } }
+        }
+      })
+    )
+
+    await wrapper.setData({ slide: { photo: new Photo('b') } })
+
+    expect(wrapper.vm.slide.photo).toBeInstanceOf(Photo)
+    expect(wrapper.text()).toBe('b 1')
+  })
+
+  it('should keep File objects on setData', async () => {
+    const wrapper = mount(
+      defineComponent({
+        template: '<div>{{ file?.name }}</div>',
+        setup() {
+          return { file: ref<File | null>(null) }
+        }
+      })
+    )
+
+    await wrapper.setData({ file: new File(['content'], 'avatar.png') })
+
+    expect(wrapper.vm.file).toBeInstanceOf(File)
+    expect(wrapper.text()).toBe('avatar.png')
+  })
+
+  it('should keep symbol keys of a plain object replacing null', async () => {
+    const wrapper = mount(
+      defineComponent({
+        template: '<div>{{ range ? [...range].join() : "none" }}</div>',
+        data() {
+          return { range: null as Iterable<number> | null }
+        }
+      })
+    )
+
+    await wrapper.setData({
+      range: {
+        *[Symbol.iterator]() {
+          yield* [1, 2]
+        }
+      }
+    })
+
+    expect(wrapper.text()).toBe('1,2')
+  })
+
   // https://github.com/vuejs/test-utils/issues/2257
   it('should ignore prototype methods when using setData on objects', async () => {
     const wrapper = mount(

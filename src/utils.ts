@@ -72,32 +72,14 @@ export function mergeGlobalProperties(
 export const isObject = (obj: unknown): obj is Record<string, any> =>
   !!obj && typeof obj === 'object'
 
-function isClass(obj: unknown) {
-  if (!(obj instanceof Object)) return
-
-  const isCtorClass =
-    obj.constructor && obj.constructor.toString().substring(0, 5) === 'class'
-
-  if (!('prototype' in obj)) {
-    return isCtorClass
-  }
-
-  const prototype = obj.prototype as any
-  const isPrototypeCtorClass =
-    prototype.constructor &&
-    prototype.constructor.toString &&
-    prototype.constructor.toString().substring(0, 5) === 'class'
-
-  return isCtorClass || isPrototypeCtorClass
+// Only plain objects are merged: class instances, Date, Map, File... would lose
+// their prototype and internal state. The prototype is not compared by identity,
+// as structuredClone() in jsdom returns plain objects from another realm
+const isMergeable = (obj: unknown): obj is Record<string, any> => {
+  if (!isObject(obj)) return false
+  const prototype = Object.getPrototypeOf(obj)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
 }
-
-// Map, Set, WeakMap and WeakSet keep their entries outside their own
-// properties, so merging them key by key would leave an empty object
-const isCollection = (obj: unknown) =>
-  obj instanceof Map ||
-  obj instanceof Set ||
-  obj instanceof WeakMap ||
-  obj instanceof WeakSet
 
 // https://stackoverflow.com/a/48218209
 export const mergeDeep = (
@@ -108,26 +90,18 @@ export const mergeDeep = (
     return source
   }
 
-  Object.keys(source)
-    .concat(
-      isClass(source)
-        ? Object.getOwnPropertyNames(Object.getPrototypeOf(source) ?? {})
-        : Object.getOwnPropertyNames(source)
-    )
-    .forEach(key => {
-      const targetValue = target[key]
-      const sourceValue = source[key]
+  Object.getOwnPropertyNames(source).forEach(key => {
+    const targetValue = target[key]
+    const sourceValue = source[key]
 
-      if (Array.isArray(targetValue) && Array.isArray(sourceValue)) {
-        target[key] = sourceValue
-      } else if (sourceValue instanceof Date || isCollection(sourceValue)) {
-        target[key] = sourceValue
-      } else if (isObject(targetValue) && isObject(sourceValue)) {
-        target[key] = mergeDeep(Object.assign({}, targetValue), sourceValue)
-      } else {
-        target[key] = sourceValue
-      }
-    })
+    // Plain objects are copied, so the component does not share them with the test
+    target[key] = isMergeable(sourceValue)
+      ? mergeDeep(
+          { ...(isObject(targetValue) ? targetValue : sourceValue) },
+          sourceValue
+        )
+      : sourceValue
+  })
 
   return target
 }
