@@ -362,7 +362,9 @@ Vous pouvez configurer toutes les options `global` à la fois pour chaque test, 
 
 #### global.components
 
-Enregistre les composants de manière globale pour le composant monté.
+Enregistre les composants globalement pour l’application montée.
+
+Lorsque vous passez un objet d’options de composant à `mount`, les entrées de `global.components` sont prioritaires sur celles de même clé dans l’option `components` de cet objet. Pour les composants descendants, les enregistrements locaux restent prioritaires.
 
 **Signature&nbsp;:**
 
@@ -380,16 +382,6 @@ components?: Record<string, Component | object>
     <global-component />
   </div>
 </template>
-
-<script>
-import GlobalComponent from '@/components/GlobalComponent';
-
-export default {
-  components: {
-    GlobalComponent,
-  },
-};
-</script>
 ```
 
 `GlobalComponent.vue`:
