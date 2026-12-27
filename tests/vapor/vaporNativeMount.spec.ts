@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
-import { type App, nextTick, ref, watchEffect } from 'vue'
+import { type App, type HTMLAttributes, nextTick, ref, watchEffect } from 'vue'
 import { config, enableAutoUnmount, mount, renderToString } from '../../src'
 import Async from './Async.vue'
 import CardHarness from './CardHarness.vue'
@@ -8,6 +8,7 @@ import Counter from './Counter.vue'
 import Directed from './Directed.vue'
 import DirectiveSources from './DirectiveSources.vue'
 import ExposedCounter from './ExposedCounter.vue'
+import ForwardedAttrs from './ForwardedAttrs.vue'
 import Greeting from './Greeting.vue'
 import InjectedMessage from './InjectedMessage.vue'
 import ListRoot from './ListRoot.vue'
@@ -140,6 +141,47 @@ describe('Vapor native mount', () => {
       expect(wrapper.get('p').attributes('id')).toBe('greeting')
       expect(wrapper.props()).toEqual({ name: 'Ada' })
       expect(wrapper.props('name')).toBe('Ada')
+    })
+
+    test('adds a fallthrough class with no initial attrs', async () => {
+      const wrapper = mount(Greeting, {
+        experimentalVapor: true,
+        props: { name: 'Ada' }
+      })
+      const root = wrapper.get('p')
+      expect(root.classes()).toEqual([])
+
+      await wrapper.setProps({ name: 'Grace', class: 'active' })
+
+      expect(root.text()).toBe('Hello, Grace!')
+      expect(root.classes()).toEqual(['active'])
+    })
+
+    test('forwards a late attribute through $attrs with inheritAttrs disabled', async () => {
+      const wrapper = mount(ForwardedAttrs, { experimentalVapor: true })
+      const button = wrapper.get('button')
+      expect(button.attributes('id')).toBeUndefined()
+
+      const attrs: HTMLAttributes = { id: 'forwarded' }
+      await wrapper.setProps(attrs)
+
+      expect(button.attributes('id')).toBe('forwarded')
+      expect(wrapper.get('section').attributes('id')).toBeUndefined()
+    })
+
+    test('adds a native click listener with no initial props or attrs', async () => {
+      const wrapper = mount(ExposedCounter, { experimentalVapor: true })
+      const button = wrapper.get('button')
+      const onClick = vi.fn<(event: MouseEvent) => void>()
+      const attrs: HTMLAttributes = { onClick }
+
+      await button.trigger('click')
+      expect(onClick).not.toHaveBeenCalled()
+      await wrapper.setProps(attrs)
+      expect(onClick).not.toHaveBeenCalled()
+      await button.trigger('click')
+
+      expect(onClick).toHaveBeenCalledExactlyOnceWith(expect.any(MouseEvent))
     })
 
     test('reads a cast Boolean prop and its updated value', async () => {

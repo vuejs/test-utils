@@ -188,7 +188,9 @@ function createVaporInstance(
   const createComponent = Reflect.get(Vue, 'createComponent') as
     | ((
         component: ConcreteComponent,
-        props: () => object
+        props: () => object,
+        slots: undefined,
+        flags: number
       ) => {
         exposed: Record<string, unknown> | null
       })
@@ -207,10 +209,16 @@ function createVaporInstance(
   const props = createMountProps(options)
   // Vue copies app root props once. Pass a reactive v-bind source to the
   // mounted component through a Vapor root, so setProps updates it in place.
+  // Mark the keys as dynamic so Vue tracks fallthrough attrs added after mount.
   const root: ComponentOptions = {
     __vapor: true,
     setup(_, { expose }) {
-      const child = createComponent(originalComponent, () => ({ ...props }))
+      const child = createComponent(
+        originalComponent,
+        () => ({ ...props }),
+        undefined,
+        8 /* DYNAMIC_PROPS */
+      )
       expose(child.exposed ?? {})
       return child
     }
