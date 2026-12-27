@@ -16,7 +16,7 @@ Get started with the [documentation](https://test-utils.vuejs.org/).
 ## Experimental Vapor mounting
 
 Compiled `<script setup vapor>` components can opt in to DOM mounting on Vue 3.6
-(currently tested on RC.17) using Vue's ESM builds:
+(currently tested on RC.21) using Vue's ESM builds:
 
 ```ts
 import { mount } from '@vue/test-utils'
@@ -37,6 +37,17 @@ wrapper.unmount()
 components, pass `global: { plugins: [vaporInteropPlugin] }` just as you would
 install the plugin in your app. Test Utils never installs interop automatically.
 
+To opt in across a test suite that mounts mixed trees, add the plugin in a test
+setup file (registered in Vitest's `test.setupFiles`, for example):
+
+```ts
+// tests/setup.ts
+import { config } from '@vue/test-utils'
+import { vaporInteropPlugin } from 'vue'
+
+config.global.plugins.push(vaporInteropPlugin)
+```
+
 The returned `VaporWrapper` supports CSS-based DOM assertions/interactions and
 manual or automatic unmounting. `vm` contains only unwrapped `defineExpose()` bindings (an empty object
 without `defineExpose`), typed from `defineExpose()` for `<script setup vapor>`
@@ -46,6 +57,12 @@ root wrapper queries only the mount container. If an ancestor renders a child
 inside `<Teleport>`, the discovered child wrapper can query its own DOM at the
 target. A wrapper for the component that declares `<Teleport>` does not query
 content moved outside its own rendered roots.
+
+When moving a test to Vapor, use these APIs in place of public instance access:
+
+- `wrapper.vm.$emit('change', 1)` → `await wrapper.emit('change', 1)`
+- `await wrapper.vm.$nextTick()` → `await nextTick()` (import `nextTick` from `vue`)
+- `wrapper.vm.label` → `wrapper.props('label')` to read a declared prop
 
 Pass initial props to `mount()` and update the mounted root with
 `await wrapper.setProps(...)`. On the root and discovered Vapor children,
