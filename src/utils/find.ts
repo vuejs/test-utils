@@ -1,3 +1,4 @@
+import * as Vue from 'vue'
 import type {
   App,
   Component,
@@ -43,6 +44,17 @@ import {
   getComponentNameInSetup,
   getComponentRegisteredName
 } from './componentName'
+
+// The Vapor compiler can emit either definition for each public transition.
+const compiledTransitions = new Map<unknown, Component>()
+for (const [name, definition] of [
+  ['VaporTransition', Vue.Transition],
+  ['VaporDefaultTransition', Vue.Transition],
+  ['VaporTransitionGroup', Vue.TransitionGroup],
+  ['VaporStaticTransitionGroup', Vue.TransitionGroup]
+] as const) {
+  if (name in Vue) compiledTransitions.set(Reflect.get(Vue, name), definition)
+}
 
 /**
  * Detect whether a selector matches a VNode
@@ -142,9 +154,10 @@ export function matchesDefinition(
   const stubApp = rendersVapor(app) ? app : undefined
   const originalOf = (type: Component) =>
     getOriginalComponentFromStub(type, stubApp)
+  const original = originalOf(node.type)
   const nodeTypeCandidates: VNodeTypes[] = [
     node.type,
-    originalOf(node.type as Component),
+    original,
     // Per-app registries map a custom stub's copy, not the stub itself.
     stubApp && stubDefinitions.get(node.type as Component)
   ].filter(Boolean) as VNodeTypes[]
@@ -156,7 +169,11 @@ export function matchesDefinition(
       ? selector
       : (originalOf(selector) ?? selector)
 
-  return nodeTypeCandidates.includes(target)
+  return (
+    nodeTypeCandidates.includes(target) ||
+    // A custom VDOM stub can replace a compiled Vapor transition.
+    (!!stubApp && compiledTransitions.get(original) === selector)
+  )
 }
 
 /**
@@ -209,11 +226,14 @@ export function matchesVaporDefinition(
   selector: unknown
 ): boolean {
   const { type } = child
-  if (type === selector) return true
+  if (type === selector || (compiledTransitions.get(type) ?? type) === selector)
+    return true
   const original = getOriginalComponentFromStub(type, child.appContext.app)
   return (
     !!original &&
-    (original === selector || resolvedVaporStubs.get(type) === selector)
+    (original === selector ||
+      (compiledTransitions.get(original) ?? original) === selector ||
+      resolvedVaporStubs.get(type) === selector)
   )
 }
 

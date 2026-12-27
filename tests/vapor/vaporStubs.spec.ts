@@ -36,6 +36,7 @@ import StubbedDialogPage from './StubbedDialogPage.vue'
 import StubLocalOwner from './StubLocalOwner.vue'
 import StubParent from './StubParent.vue'
 import StubRenderCell from './StubRenderCell.vue'
+import StubTransitions from './StubTransitions.vue'
 import UnregisteredNav from './UnregisteredNav.vue'
 
 // Keep Vue 3.5 type checks working without importing a 3.6-only export by name.
@@ -214,6 +215,97 @@ describe('Vapor stubs', () => {
       'group content'
     )
   })
+
+  test.each([
+    ['transition', Transition, '.dynamic', 'dynamic content'],
+    [
+      'transition-group',
+      TransitionGroup,
+      '.dynamic-group',
+      'dynamic group content'
+    ]
+  ] as const)(
+    'keeps the slot of a dynamic %s stub in a Vapor child',
+    (name, definition, slot, text) => {
+      const Parent = { render: () => h(StubTransitions, { dynamic: true }) }
+      const stubbed = mount(Parent, { global: { plugins: [interop] } })
+      const live = mount(Parent, {
+        global: { plugins: [interop], stubs: { [name]: false } }
+      })
+
+      const tag = `${name}-stub`
+      expect(stubbed.getComponent(definition).element).toBe(
+        stubbed.get(tag).element
+      )
+      expect(stubbed.get(`${tag} > ${slot}`).text()).toBe(text)
+      expect(live.find(tag).exists()).toBe(false)
+      expect(live.get(slot).text()).toBe(text)
+    }
+  )
+
+  test.each([false, true])(
+    'finds both compiled variants of each Vapor transition (stubbed: %s)',
+    stubbed => {
+      const wrapper = mount(StubTransitions, {
+        experimentalVapor: true,
+        global: {
+          stubs: stubbed ? { Transition: true, TransitionGroup: true } : {}
+        }
+      })
+
+      const roots = ['.optimized', '.general'].map(selector => {
+        const content = wrapper.get(selector).element
+        return stubbed ? content.closest('transition-stub') : content
+      })
+      expect(roots).not.toContain(null)
+      expect(wrapper.findComponent(Transition).element).toBe(roots[0])
+      expect(
+        wrapper.findAllComponents(Transition).map(child => child.element)
+      ).toEqual(roots)
+
+      const groupRoots = stubbed
+        ? ([
+            'transition-group-stub.optimized-group',
+            'transition-group-stub.general-group'
+          ] as const)
+        : (['ul.optimized-group', 'ol.general-group'] as const)
+      expect(wrapper.findComponent(TransitionGroup).element).toBe(
+        wrapper.get(groupRoots[0]).element
+      )
+      expect(
+        wrapper.findAllComponents(TransitionGroup).map(child => child.element)
+      ).toEqual(groupRoots.map(selector => wrapper.get(selector).element))
+    }
+  )
+
+  test.each(['native', 'interop'] as const)(
+    'finds custom VDOM stubs for compiled Vapor transitions (%s)',
+    renderer => {
+      const Replacement = { template: '<aside><slot /></aside>' }
+      const global = {
+        plugins: [interop],
+        stubs: { transition: Replacement, 'transition-group': Replacement }
+      }
+      const wrapper: {
+        findAll(selector: string): { element: Element }[]
+        findAllComponents(
+          definition: typeof Transition | typeof TransitionGroup
+        ): { element: Node }[]
+      } =
+        renderer === 'native'
+          ? mount(StubTransitions, { experimentalVapor: true, global })
+          : mount({ render: () => h(StubTransitions) }, { global })
+
+      const replacements = wrapper.findAll('aside').map(child => child.element)
+      expect(replacements).toHaveLength(4)
+      expect(
+        wrapper.findAllComponents(Transition).map(child => child.element)
+      ).toEqual(replacements.slice(0, 2))
+      expect(
+        wrapper.findAllComponents(TransitionGroup).map(child => child.element)
+      ).toEqual(replacements.slice(2))
+    }
+  )
 
   test('uses the VNode transformer for a direct VDOM-to-Vapor child', () => {
     const childSetup = vi.fn<() => void>()

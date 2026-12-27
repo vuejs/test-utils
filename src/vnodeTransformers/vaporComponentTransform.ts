@@ -72,8 +72,11 @@ export function installVaporStubs(
     [Reflect.get(Vue, 'VaporStaticTeleport'), 'teleport'],
     [Reflect.get(Vue, 'VaporKeepAlive'), 'keep-alive'],
     [Reflect.get(Vue, 'VaporSimpleKeepAlive'), 'keep-alive'],
+    // Dynamic transitions pass the imported definition from :is.
+    [Vue.Transition, 'transition'],
     [Reflect.get(Vue, 'VaporTransition'), 'transition'],
     [Reflect.get(Vue, 'VaporDefaultTransition'), 'transition'],
+    [Vue.TransitionGroup, 'transition-group'],
     [Reflect.get(Vue, 'VaporTransitionGroup'), 'transition-group'],
     [Reflect.get(Vue, 'VaporStaticTransitionGroup'), 'transition-group']
   ])
