@@ -181,12 +181,20 @@ describe('Vapor emitted', () => {
     expect(wrapper.emitted('focus')).toEqual([[focus]])
   })
 
-  test('keeps recording when another Vapor app is created outside VTU', async () => {
+  test('records and forwards events with a getter-only DevTools hook until the last mount unmounts', async () => {
+    const key = '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
     const hook = {
       emit: vi.fn<(event: string, ...payload: unknown[]) => void>(),
       cleanupBuffer: () => false
     }
-    vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', hook)
+    const descriptor = {
+      configurable: true,
+      enumerable: false,
+      get: () => hook,
+      set: undefined
+    }
+    Object.defineProperty(globalThis, key, descriptor)
 
     try {
       const first = mount(Counter, {
@@ -217,13 +225,65 @@ describe('Vapor emitted', () => {
       expect(events).toContain('component:removed')
 
       first.unmount()
+      expect(Reflect.get(globalThis, key)).not.toBe(hook)
       createVaporApp(Counter)
       await second.get('button').trigger('click')
       expect(second.getComponent(Counter).emitted('change')).toEqual([[1]])
       second.unmount()
-      expect(Reflect.get(globalThis, '__VUE_DEVTOOLS_GLOBAL_HOOK__')).toBe(hook)
+      expect(Object.getOwnPropertyDescriptor(globalThis, key)).toEqual(
+        descriptor
+      )
+
+      expect(() =>
+        mount(Counter, {
+          experimentalVapor: true,
+          props: {
+            label: 'Failed',
+            observe: () => {
+              throw new Error('setup failed')
+            }
+          }
+        })
+      ).toThrow('setup failed')
+      expect(Object.getOwnPropertyDescriptor(globalThis, key)).toEqual(
+        descriptor
+      )
     } finally {
-      vi.unstubAllGlobals()
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
+  test('uses the DevTools hook setter to install and release the bridge', () => {
+    const key = '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    const hook = { emit() {} }
+    let current: unknown = hook
+    const descriptor = {
+      configurable: true,
+      enumerable: false,
+      get: () => current,
+      set: vi.fn<(value: unknown) => void>(value => {
+        current = value
+      })
+    }
+    Object.defineProperty(globalThis, key, descriptor)
+
+    try {
+      const wrapper = mount(EventRoot, { experimentalVapor: true })
+      const bridge = Reflect.get(globalThis, key)
+      expect(bridge).not.toBe(hook)
+      expect(descriptor.set.mock.calls).toEqual([[bridge]])
+      expect(Object.getOwnPropertyDescriptor(globalThis, key)).toEqual(
+        descriptor
+      )
+
+      wrapper.unmount()
+      expect(descriptor.set.mock.calls).toEqual([[bridge], [hook]])
+      expect(Reflect.get(globalThis, key)).toBe(hook)
+    } finally {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
     }
   })
 
@@ -236,9 +296,11 @@ describe('Vapor emitted', () => {
     })
 
     // Vitest saves the live bridge, then restores it after its owner unmounts.
-    vi.stubGlobal(key, { emit() {} })
+    const replacement = { emit() {} }
+    vi.stubGlobal(key, replacement)
     try {
       first.unmount()
+      expect(Reflect.get(globalThis, key)).toBe(replacement)
     } finally {
       vi.unstubAllGlobals()
     }

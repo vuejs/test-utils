@@ -88,7 +88,11 @@ let vaporBridge: typeof recorder | undefined
 // original target for as long as someone still holds the bridge.
 const bridgeTargets = new WeakMap<
   object,
-  { previous: typeof devtools | undefined; hadOwnHook: boolean }
+  {
+    previous: typeof devtools | undefined
+    hadOwnHook: boolean
+    replacedDescriptor: PropertyDescriptor | undefined
+  }
 >()
 
 export function getVaporAppDescendants(
@@ -205,7 +209,6 @@ export function attachVaporEmitListener(app: App) {
     nativeListeners: new Map()
   }
   vaporApps.set(app, state)
-  liveVaporApps.add(app)
   app.onUnmount(() => {
     state.history = undefined
     state.children.clear()
@@ -214,23 +217,39 @@ export function attachVaporEmitListener(app: App) {
   })
 
   const target = getGlobalThis()
-  const current = target.__VUE_DEVTOOLS_GLOBAL_HOOK__
+  const key = '__VUE_DEVTOOLS_GLOBAL_HOOK__'
+  const current = target[key]
   if (!vaporBridge || current !== vaporBridge) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key)
+    // Vue DevTools can expose a configurable getter with no setter.
+    const replacedDescriptor =
+      descriptor?.configurable && descriptor.get && !descriptor.set
+        ? descriptor
+        : undefined
     // Never wrap a restored VTU bridge as if it were an external hook: both
     // bridges would use the same recorder and forward events back to it.
     const original = bridgeTargets.get(current) ?? {
       previous: current,
-      hadOwnHook: Object.prototype.hasOwnProperty.call(
-        target,
-        '__VUE_DEVTOOLS_GLOBAL_HOOK__'
-      )
+      hadOwnHook: !!descriptor,
+      replacedDescriptor
     }
     // Vue reloads this slot on every createVaporApp(), even outside VTU.
     const bridge = { ...recorder }
     Object.setPrototypeOf(bridge, original.previous ?? null)
+    if (replacedDescriptor) {
+      Object.defineProperty(target, key, {
+        configurable: true,
+        enumerable: replacedDescriptor.enumerable,
+        writable: true,
+        value: bridge
+      })
+    } else {
+      target[key] = bridge
+    }
     bridgeTargets.set(bridge, original)
-    vaporBridge = target.__VUE_DEVTOOLS_GLOBAL_HOOK__ = bridge
+    vaporBridge = bridge
   }
+  liveVaporApps.add(app)
   activeVaporMounts++
   // Publishing the bridge protects future app creation. Set the runtime sink
   // now as well, since Vue created this app before we published the bridge.
@@ -246,10 +265,16 @@ export function attachVaporEmitListener(app: App) {
     const bridge = vaporBridge!
     vaporBridge = undefined
     // Leave a hook installed by someone else during the mount untouched.
-    if (target.__VUE_DEVTOOLS_GLOBAL_HOOK__ !== bridge) return
-    const { previous, hadOwnHook } = bridgeTargets.get(bridge)!
-    if (hadOwnHook) target.__VUE_DEVTOOLS_GLOBAL_HOOK__ = previous
-    else delete target.__VUE_DEVTOOLS_GLOBAL_HOOK__
+    const { previous, hadOwnHook, replacedDescriptor } =
+      bridgeTargets.get(bridge)!
+    if (replacedDescriptor) {
+      if (Object.getOwnPropertyDescriptor(target, key)?.value === bridge) {
+        Object.defineProperty(target, key, replacedDescriptor)
+      }
+    } else if (target[key] === bridge) {
+      if (hadOwnHook) target[key] = previous
+      else delete target[key]
+    }
   }
 
   const unmount = app.unmount
