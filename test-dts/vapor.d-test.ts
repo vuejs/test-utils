@@ -13,6 +13,7 @@ import {
   type ComponentOptions,
   type DefineComponent,
   type DirectiveBinding,
+  type SlotsType,
   type VNode,
   defineComponent,
   h
@@ -22,6 +23,7 @@ import DiscoveryParent from '../tests/vapor/DiscoveryParent.vue'
 import EventRoot from '../tests/vapor/EventRoot.vue'
 import GenericVaporSfc from './GenericVaporSfc.vue'
 import SlottedGenericSfc from './SlottedGenericSfc.vue'
+import SlottedVaporSfc from './SlottedVaporSfc.vue'
 import type WrapperLike from '../src/interfaces/wrapperLike'
 
 // No Vue 3.6-only types: published declarations must also work on Vue 3.5.
@@ -32,13 +34,34 @@ const vdomOptions: ComponentMountingOptions<typeof Component> = {
 const vdom = mount(Component, vdomOptions)
 expectType<string>(vdom.props('label'))
 
+// Vapor slots accept the same values as VDOM slots, typed by the component.
 const vaporOptionsWithSlots = {
   experimentalVapor: true as const,
   props: { label: 'test' },
-  slots: { default: 'slot' }
+  slots: { details: 'slot' }
 }
-// @ts-expect-error Vapor rejects slots even when options come from a variable.
-mount(Component, vaporOptionsWithSlots)
+expectType<VaporWrapper>(mount(SlottedVaporSfc, vaporOptionsWithSlots))
+mount(SlottedVaporSfc, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  slots: {
+    details: [({ count }) => expectType<number>(count), h('b'), Counter]
+  }
+})
+mount(SlottedVaporSfc, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  slots: {
+    // @ts-expect-error A slot is not a number.
+    details: 1
+  }
+})
+mount(SlottedVaporSfc, {
+  experimentalVapor: true,
+  props: { label: 'test' },
+  // @ts-expect-error The component has no such slot.
+  slots: { missing: 'slot' }
+})
 
 const vaporOptionsWithData = {
   experimentalVapor: true as const,
@@ -527,8 +550,8 @@ expectType<string>(mount(Component, {} as any).vm.label)
 mount(Component, {
   experimentalVapor: true,
   props: { label: 'test' },
-  // @ts-expect-error Vapor does not support slots passed to mount().
-  slots: { default: 'slot' }
+  // @ts-expect-error Vapor does not support data passed to mount().
+  data: () => ({ count: 1 })
 })
 expectType<VaporWrapper>(
   mount(Component, {
@@ -586,3 +609,15 @@ const broadMatch: VueWrapper = vdom.findComponent(BroadComponent)
 const dataMatch: VueWrapper = vdom.findComponent(VdomWithVaporData)
 expectType<true>(vdom.findAllComponents(VdomWithVaporData)[0]!.vm.vapor)
 void [broadMatch, dataMatch]
+
+// VDOM data named like Vapor instance fields does not replace declared slots.
+const VdomWithSlotsData = defineComponent({
+  slots: Object as SlotsType<{ details: { count: number } }>,
+  data: () => ({ vapor: true as const, slots: { cache: true } }),
+  render: () => h('i')
+})
+mount(VdomWithSlotsData, { slots: { details: 'slot' } })
+mount(VdomWithSlotsData, {
+  // @ts-expect-error The component has no such slot.
+  slots: { cache: 'slot' }
+})

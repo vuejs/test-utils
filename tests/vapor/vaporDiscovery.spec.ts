@@ -10,6 +10,7 @@ import {
   ref
 } from 'vue'
 import {
+  DOMWrapper,
   VaporWrapper,
   VueWrapper,
   config,
@@ -19,6 +20,7 @@ import {
 } from '../../src'
 import ScriptSetupWithSlottedChild from '../components/ScriptSetupWithSlottedChild.vue'
 import TemplateOnly from '../components/TemplateOnly.vue'
+import Card from './Card.vue'
 import CommentedCounter from './CommentedCounter.vue'
 import CommentedMultiRootCounter from './CommentedMultiRootCounter.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
@@ -35,6 +37,10 @@ import PropsParent from './PropsParent.vue'
 import RecursiveRoot from './RecursiveRoot.vue'
 
 const interop = Reflect.get(Vue, 'vaporInteropPlugin') as Plugin
+const createComponent = Reflect.get(Vue, 'createComponent') as (
+  component: object,
+  props: () => object
+) => unknown
 
 describe('Vapor component discovery', () => {
   enableAutoUnmount(afterEach)
@@ -786,6 +792,186 @@ describe('Vapor component discovery', () => {
         true
       ])
     }
+  })
+
+  describe('mounting-option slots', () => {
+    const Icon = defineComponent({ name: 'SlotIcon', template: '<i>icon</i>' })
+    const Item = defineComponent({
+      name: 'SlotItem',
+      components: { Icon },
+      props: { label: { type: String, required: true } },
+      emits: ['pick'],
+      template: `<p class="item" @click="$emit('pick', label)">{{ label }}<Icon /></p>`
+    })
+    const VdomCard = defineComponent({
+      data: () => ({ count: 0 }),
+      template: `
+        <article>
+          <header><slot name="title" /></header>
+          <section><slot /></section>
+          <button @click="count++">Increment</button>
+          <slot name="details" :count="count" />
+        </article>`
+    })
+    type Slots = Record<string, string | (() => unknown)>
+    const global = {
+      plugins: [interop],
+      components: { SlotItem: Item, VaporCounter: Counter }
+    }
+    // Run the same lookups on both renderers, so Vapor stays on par with VDOM.
+    const renderers = [
+      {
+        renderer: 'VDOM',
+        mountCard: (slots: Slots) =>
+          mount(VdomCard, { slots, global }) as VueWrapper
+      },
+      {
+        renderer: 'Vapor',
+        mountCard: (slots: Slots) =>
+          mount(Card, {
+            experimentalVapor: true,
+            slots,
+            global
+          }) as unknown as VueWrapper
+      }
+    ]
+
+    describe.each(renderers)('in a $renderer mount', ({ mountCard }) => {
+      test.each([
+        {
+          type: 'render functions',
+          slots: {
+            default: () => [
+              h(Item, { label: 'a' }),
+              h(Counter, { label: 'b' }),
+              h(Item, { label: 'c' })
+            ],
+            title: () => h(Item, { label: 'title' })
+          }
+        },
+        {
+          type: 'strings',
+          slots: {
+            default:
+              '<SlotItem label="a" /><VaporCounter label="b" /><SlotItem label="c" />',
+            title: '<SlotItem label="title" />'
+          }
+        }
+      ])('finds components rendered by $type', ({ slots }) => {
+        const root = mountCard(slots)
+        const labels = (
+          wrapper: Pick<VueWrapper, 'findAllComponents'>,
+          selector: string | { name: string }
+        ) =>
+          wrapper
+            .findAllComponents(selector)
+            .map(child => child.props('label') as string)
+
+        // Matches follow the DOM order, not the order of the slots option.
+        expect(
+          root.findAllComponents(Item).map(child => child.props('label'))
+        ).toEqual(['title', 'a', 'c'])
+        expect(labels(root, { name: 'slot-item' })).toEqual(['title', 'a', 'c'])
+        expect(labels(root, '.item')).toEqual(['title', 'a', 'c'])
+        expect(labels(root, { name: 'Counter' })).toEqual(['b'])
+        expect(labels(root, '.counter')).toEqual(['b'])
+        expect(root.getComponent(Counter)).toBeInstanceOf(VaporWrapper)
+
+        // DOM wrappers only see the slot rendered inside them.
+        expect(labels(root.get('header'), '.item')).toEqual(['title'])
+        expect(labels(root.get('section'), { name: 'SlotItem' })).toEqual([
+          'a',
+          'c'
+        ])
+        expect(root.get('button').findComponent(Item).exists()).toBe(false)
+      })
+
+      test('searches and records events inside a slot component', async () => {
+        const root = mountCard({
+          default: () => [h(Item, { label: 'a' }), h(Item, { label: 'b' })]
+        })
+        expect(root.findAllComponents(Icon)).toHaveLength(2)
+
+        const item = root.findAllComponents(Item)[1]!
+        expect(item).toBeInstanceOf(VueWrapper)
+        expect(item.findAllComponents(Icon)).toHaveLength(1)
+        await item.trigger('click')
+        expect(item.emitted('pick')).toEqual([['b']])
+        expect(root.emitted('pick')).toBeUndefined()
+      })
+
+      test('returns a DOM wrapper for a functional slot component', () => {
+        const Badge = () => h('b', 'badge')
+        const root = mountCard({ default: () => h(Badge) })
+
+        const badge = root.getComponent(Badge)
+        expect(badge).toBeInstanceOf(DOMWrapper)
+        expect(badge.text()).toBe('badge')
+      })
+
+      test('tracks a component toggled by a slot prop', async () => {
+        const root = mountCard({
+          details: '<SlotItem v-if="params.count === 1" label="one" />'
+        })
+        expect(root.findComponent(Item).exists()).toBe(false)
+
+        await root.get('button').trigger('click')
+        const item = root.findComponent(Item)
+        expect(item.props('label')).toBe('one')
+
+        await root.get('button').trigger('click')
+        expect(root.findAllComponents(Item)).toEqual([])
+        expect(root.findAllComponents('.item')).toEqual([])
+        expect(item.exists()).toBe(false)
+      })
+    })
+
+    test('finds an unnamed slot component by the alias the mounted component registers', () => {
+      const Unnamed = { render: () => h('li', 'item') }
+      const createSlot = Reflect.get(Vue, 'createSlot') as () => unknown
+      const root = mount(
+        {
+          __vapor: true,
+          components: { ListItem: Unnamed },
+          setup: () => createSlot()
+        },
+        {
+          experimentalVapor: true,
+          slots: { default: () => h(Unnamed) },
+          global
+        }
+      )
+
+      expect(root.getComponent({ name: 'ListItem' }).text()).toBe('item')
+    })
+
+    test('finds native slot components and their descendants without interop', () => {
+      const root = mount(Card, {
+        experimentalVapor: true,
+        slots: {
+          default: () =>
+            createComponent(DiscoveryParent, () => ({ ids: ['a', 'b'] })),
+          title: () => createComponent(Counter, () => ({ label: 'title' }))
+        },
+        // DiscoveryParent always resolves Bridge, but doesn't render it here.
+        global: { components: { Bridge: Counter } }
+      })
+      const texts = (matches: { text(): string }[]) =>
+        matches.map(match => match.text())
+
+      expect(texts(root.findAllComponents(Counter))).toEqual([
+        'title:0',
+        'a:0',
+        'b:0'
+      ])
+      const slotted = ['a:0', 'b:0']
+      const parent = root.getComponent(DiscoveryParent)
+      assert(parent instanceof VaporWrapper)
+      expect(texts(parent.findAllComponents(Counter))).toEqual(slotted)
+      const section = root.get('article > section')
+      expect(texts(section.findAllComponents(Counter))).toEqual(slotted)
+      expect(texts(section.findAllComponents('.counter'))).toEqual(slotted)
+    })
   })
 
   test('does not search a replacement subtree through a removed Vapor wrapper', async () => {

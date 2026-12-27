@@ -158,9 +158,14 @@ export function installVaporStubs(
     VaporTemplateOwner | App,
     WeakMap<ConcreteComponent, ConcreteComponent>
   >()
+  let hasMountedComponent = false
   installVaporComponentTransform(app, (type, owner) => {
-    // The synthetic mount root renders the component under test, not a stub.
-    if (mountRoot && owner?.type === mountRoot) return type
+    // The synthetic mount root first renders the component under test, which
+    // stays real. It also owns the mounting-option slots, whose content doesn't.
+    if (!hasMountedComponent && mountRoot && owner?.type === mountRoot) {
+      hasMountedComponent = true
+      return type
+    }
     const key = owner ?? app
     let byType = cache.get(key)
     if (!byType) cache.set(key, (byType = new WeakMap()))

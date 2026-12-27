@@ -183,7 +183,7 @@ a `DOMWrapper` with neither at runtime. Broad selector types such as `Component`
 and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in child`
 before using component-only methods when a functional match is possible.
 
-Mounting-option slots/mixins/mocks and SSR are unsupported. Defaults set in
+Mounting-option mixins/mocks and SSR are unsupported. Defaults set in
 `config.global` for VDOM tests (mocks, mixins, stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
 defaults for VDOM mounts. The first Vapor mount that ignores user-set defaults
@@ -305,10 +305,37 @@ VDOM wrappers and DOM query results still use their own `VueWrapper` and
 
 ### Testing slots in a native Vapor component
 
-`mount()` cannot pass `slots` to a native Vapor app root. To test slots without
-interop, mount a compiled Vapor test parent and provide the slots in its
-template. For example, if `Card` has default, `title`, and `details` slots and a
-button that increments the `count` it passes to `details`:
+Pass `slots` to `mount()` as for a VDOM component. The wrapper still targets the
+component under test. A Vapor component, or a function returning DOM nodes or
+Vapor components, needs no plugin. Strings, VNodes (`h()`) and VDOM components
+render through VDOM, so they need `vaporInteropPlugin` in `global.plugins`.
+Without it, `mount()` throws for these values. A function is only checked when
+its slot renders. A function can't mix DOM nodes or Vapor components with VNodes
+or text: pass an array of functions instead.
+
+For example, if `Card` has default, `title`, and `details` slots and a button
+that increments the `count` it passes to `details`:
+
+```ts
+import { mount } from '@vue/test-utils'
+import { h, vaporInteropPlugin } from 'vue'
+import Card from './Card.vue'
+
+const wrapper = mount(Card, {
+  experimentalVapor: true,
+  slots: {
+    default: '<p>Default content</p>',
+    title: 'My card',
+    details: ({ count }) => h('span', { 'data-test': 'count' }, count)
+  },
+  global: { plugins: [vaporInteropPlugin] }
+})
+expect(wrapper.get('[data-test="count"]').text()).toBe('0')
+await wrapper.get('button').trigger('click')
+expect(wrapper.get('[data-test="count"]').text()).toBe('1')
+```
+
+To write slots as a template without interop, mount a compiled Vapor test parent:
 
 ```vue
 <!-- CardHarness.vue -->

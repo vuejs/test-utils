@@ -2,7 +2,6 @@ import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { type App, type HTMLAttributes, nextTick, ref, watchEffect } from 'vue'
 import { config, enableAutoUnmount, mount, renderToString } from '../../src'
 import Async from './Async.vue'
-import CardHarness from './CardHarness.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
 import Directed from './Directed.vue'
@@ -51,17 +50,6 @@ describe('Vapor native mount', () => {
       })
 
       expect(wrapper.text()).toBe('Hello, Ada!')
-    })
-
-    test('renders native slots supplied by a compiled Vapor test parent', async () => {
-      const wrapper = mount(CardHarness, { experimentalVapor: true })
-
-      expect(wrapper.get('section p').text()).toBe('Default content')
-      expect(wrapper.get('header').text()).toBe('My card')
-      expect(wrapper.get('[data-test="count"]').text()).toBe('0')
-
-      await wrapper.get('button').trigger('click')
-      expect(wrapper.get('[data-test="count"]').text()).toBe('1')
     })
 
     test('installs caller plugins on the native Vapor app', () => {
@@ -656,29 +644,6 @@ describe('Vapor native mount', () => {
   })
 
   describe('unsupported options', () => {
-    test('treats undefined slots as omitted', () => {
-      const wrapper = mount(Greeting, {
-        experimentalVapor: true,
-        props: { name: 'Ada' },
-        slots: undefined
-      })
-
-      // The presence of the slots key alone should not prevent rendering.
-      expect(wrapper.text()).toBe('Hello, Ada!')
-    })
-
-    test('rejects supplied slot content on a Vapor mount', () => {
-      const options = {
-        experimentalVapor: true,
-        slots: { default: 'Hello' }
-      } as const
-
-      // @ts-expect-error JavaScript callers should get a slots-specific error too.
-      expect(() => mount(ExposedCounter, options)).toThrow(
-        'does not support: slots'
-      )
-    })
-
     test('rejects rendering a Vapor root to a string', () => {
       expect(() =>
         // @ts-expect-error The Vapor opt-in is for DOM mounting, not SSR.

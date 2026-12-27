@@ -1,9 +1,12 @@
 import type {
   App,
   AppConfig,
+  Component,
+  ComponentInternalInstance,
   ComponentOptions,
   ConcreteComponent,
-  DefineComponent
+  DefineComponent,
+  EffectScope
 } from 'vue'
 import * as Vue from 'vue'
 import type { VNode } from 'vue'
@@ -15,6 +18,7 @@ import {
   createApp,
   createVNode,
   defineComponent,
+  effectScope,
   h,
   isVNode,
   proxyRefs,
@@ -84,6 +88,19 @@ function getInstanceOptions(
   return resultOptions
 }
 
+function slotToFunction(slot: Slot) {
+  switch (typeof slot) {
+    case 'function':
+      return slot
+    case 'object':
+      return () => h(slot)
+    case 'string':
+      return processSlot(slot)
+    default:
+      throw Error(`Invalid slot received.`)
+  }
+}
+
 function createMountProps(options?: MountingOptions<any>) {
   return shallowReactive<Record<string, unknown>>({
     ...options?.attrs,
@@ -108,6 +125,7 @@ function validateVaporMountOptions(
           'props',
           'propsData',
           'global',
+          'slots',
           'shallow'
         ].includes(key)
     ),
@@ -164,6 +182,107 @@ function warnIgnoredVaporGlobalDefaults() {
   )
 }
 
+type VaporSlot = (slotProps: object) => unknown
+
+// Vapor slots return blocks. Slots based on VNodes, including compiled strings,
+// go through a dynamic component, which patches them in place with interop.
+// Their directives and refs need an owner: the synthetic root, like VTU_ROOT in VDOM.
+function createVaporSlots(
+  app: App,
+  slots: NonNullable<MountingOptions<any>['slots']>,
+  owner: ComponentInternalInstance | null
+) {
+  const createComponent = Reflect.get(Vue, 'createComponent') as (
+    component: Component
+  ) => unknown
+  const createDynamicComponent = Reflect.get(Vue, 'createDynamicComponent') as (
+    getter: () => unknown,
+    props: null,
+    slots: null,
+    flags: number
+  ) => unknown
+  // VaporComponentFlags.SLOT_ROOT: Vue re-evaluates the slot's fallback
+  // when the content becomes empty or stops being empty. Vue doesn't export the
+  // flag; it is hardcoded as its value should not change once 3.6 is stable.
+  const SLOT_ROOT = 32
+  const ensureValidVNode = Reflect.get(Vue, 'ensureValidVNode') as (
+    vnodes: VNode[]
+  ) => VNode[] | null
+  const markNonStableSlot = Reflect.get(Vue, 'markNonStableSlot') as (
+    slot: VaporSlot
+  ) => VaporSlot
+
+  function requireInterop(name: string) {
+    if (!('vdom' in app._context)) {
+      throw new Error(
+        `The "${name}" slot renders VDOM content (a string, a VNode or a VDOM component). Add vaporInteropPlugin to global.plugins to use it in a Vapor mount`
+      )
+    }
+  }
+
+  function toVaporSlot(name: string, slot: Slot): VaporSlot {
+    const isVapor = !!(slot as { __vapor?: boolean } | null)?.__vapor
+    if (isVapor || (isObject(slot) && !isVNode(slot))) {
+      if (!isVapor) requireInterop(name)
+      return () => createComponent(slot as Component)
+    }
+
+    if (typeof slot !== 'function') requireInterop(name)
+    const render = slotToFunction(slot)
+    return slotProps => {
+      let scope: EffectScope | undefined
+      return createDynamicComponent(
+        withCtx(() => {
+          // Stop the effects of the content this run replaces.
+          scope?.stop()
+          scope = effectScope()
+          const content: unknown = scope.run(() => render(slotProps))
+          const values = [content]
+            .flat(Infinity)
+            .filter(value => value != null && typeof value !== 'boolean')
+          if (!values.length) return null
+          // Functions can also return native Vapor blocks, which need no interop.
+          const blocks = values.filter(
+            value => isObject(value) && !isVNode(value)
+          )
+          if (blocks.length === values.length) {
+            return blocks.length === 1 ? blocks[0] : blocks
+          }
+          if (blocks.length) {
+            throw new Error(
+              `The "${name}" slot mixes DOM nodes or Vapor components with VNodes or text. Return them from separate functions: slots: { ${name}: [() => node, () => vnode] }`
+            )
+          }
+          requireInterop(name)
+          // Nested arrays become fragments, so their keys stay separate.
+          const children = Array.isArray(content) ? content : [content]
+          // As in VDOM, comments (including a false v-if) count as empty.
+          const vnodes = ensureValidVNode(children.map(normalizeSlotChild))
+          return vnodes && h(Fragment, null, vnodes)
+        }, owner) as () => unknown,
+        null,
+        null,
+        SLOT_ROOT
+      )
+    }
+  }
+
+  return Object.fromEntries(
+    Object.entries(slots).map(([name, slot]) => {
+      const contents = (Array.isArray(slot) ? slot : [slot]).map(content =>
+        toVaporSlot(name, content)
+      )
+      // Content can be empty, in which case Vue renders the slot's fallback.
+      return [
+        name,
+        markNonStableSlot(slotProps =>
+          contents.map(content => content(slotProps))
+        )
+      ]
+    })
+  )
+}
+
 function createVaporInstance(
   originalComponent: ConcreteComponent,
   options: MountingOptions<any> & Record<string, any>
@@ -189,7 +308,7 @@ function createVaporInstance(
     | ((
         component: ConcreteComponent,
         props: () => object,
-        slots: undefined,
+        slots: Record<string, VaporSlot> | undefined,
         flags: number
       ) => {
         exposed: Record<string, unknown> | null
@@ -215,10 +334,13 @@ function createVaporInstance(
   const root: ComponentOptions = {
     __vapor: true,
     setup(_, { expose }) {
+      // getCurrentInstance() skips Vapor instances.
+      const owner = Reflect.get(Vue, 'currentInstance')
+      const slots = options.slots && createVaporSlots(app, options.slots, owner)
       const child = createComponent(
         originalComponent,
         () => ({ ...props }),
-        undefined,
+        slots,
         8 /* DYNAMIC_PROPS */
       )
       expose(child.exposed ?? {})
@@ -320,19 +442,6 @@ export function createInstance(
   // We've just replaced our component with its copy
   // Let's register it as a stub so user can find it
   registerStub({ source: originalComponent, stub: component })
-
-  function slotToFunction(slot: Slot) {
-    switch (typeof slot) {
-      case 'function':
-        return slot
-      case 'object':
-        return () => h(slot)
-      case 'string':
-        return processSlot(slot)
-      default:
-        throw Error(`Invalid slot received.`)
-    }
-  }
 
   // handle any slots passed via mounting options
   const slots =

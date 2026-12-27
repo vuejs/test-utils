@@ -6,9 +6,9 @@ const count = ref(0)
 
 <template>
   <article>
-    <header><slot name="title" /></header>
+    <header><slot name="title">Untitled</slot></header>
     <section><slot /></section>
     <button @click="count++">Increment</button>
-    <slot name="details" :count="count" />
+    <slot name="details" :count="count">No details</slot>
   </article>
 </template>

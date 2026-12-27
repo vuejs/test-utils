@@ -40,30 +40,40 @@ type VaporDirective = (
   modifiers?: DirectiveModifiers
 ) => (() => void) | void
 
+// Vapor instances expose `slots`, where VDOM instances expose `$slots`.
+type MountedSlots<T> = T extends new (...args: any) => {
+  vapor: true
+  slots: infer S
+}
+  ? NonNullable<S>
+  : ComponentSlots<T>
+
+type ComponentMountingSlots<S> = {
+  [K in keyof S]?: WithArray<
+    | ShimSlotReturnType<S[K]>
+    | string
+    | VNode
+    | (new () => any)
+    | { template: string }
+  >
+}
+
 export type ComponentMountingOptions<
   T,
   P extends ComponentProps<T> = ComponentProps<T>
 > = Omit<MountingOptions<P, ComponentData<T>>, 'slots'> & {
   experimentalVapor?: false
-  slots?: {
-    [K in keyof ComponentSlots<T>]?: WithArray<
-      | ShimSlotReturnType<ComponentSlots<T>[K]>
-      | string
-      | VNode
-      | (new () => any)
-      | { template: string }
-    >
-  }
+  slots?: ComponentMountingSlots<ComponentSlots<T>>
 } & Record<string, unknown>
 
-type VaporMountingOptions<P> = Pick<
+type VaporMountingOptions<T, P> = Pick<
   MountingOptions<P>,
   'attachTo' | 'attrs' | 'props' | 'propsData'
 > & {
   data?: never
   experimentalVapor: true
   shallow?: boolean
-  slots?: never
+  slots?: ComponentMountingSlots<MountedSlots<T>>
   global?: Pick<
     GlobalMountOptions,
     'plugins' | 'config' | 'provide' | 'components'
@@ -101,7 +111,7 @@ export function mount<
   // the bare `P` lets TypeScript infer a union of props objects as a whole
   options?: (false extends V
     ? ComponentMountingOptions<C, P>
-    : VaporMountingOptions<P>) & { experimentalVapor?: V; props?: P | null }
+    : VaporMountingOptions<C, P>) & { experimentalVapor?: V; props?: P | null }
 ): false extends V
   ? VueWrapper<
       ComponentProps<C> & ComponentData<C> & ComponentExposed<C>,
@@ -117,7 +127,7 @@ export function mount<
 // implementation
 export function mount(
   inputComponent: any,
-  options?: ComponentMountingOptions<any, any> | VaporMountingOptions<any>
+  options?: ComponentMountingOptions<any, any> | VaporMountingOptions<any, any>
 ): VueWrapper<any> | VaporWrapper<any, any> {
   // Registration treats directives opaquely; Vue invokes their renderer-specific signature.
   const { app, props, componentRef } = createInstance(
@@ -274,7 +284,7 @@ export function shallowMount<
   component: T,
   options?: (false extends V
     ? ComponentMountingOptions<C, P>
-    : VaporMountingOptions<P>) & { experimentalVapor?: V; props?: P | null }
+    : VaporMountingOptions<C, P>) & { experimentalVapor?: V; props?: P | null }
 ) {
   // Spreading a conditional type loses the branch, but both allow `shallow`.
   return mount<T, C, P, V>(component, {
