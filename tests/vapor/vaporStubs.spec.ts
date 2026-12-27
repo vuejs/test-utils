@@ -16,6 +16,7 @@ import PascalCaseNav from './PascalCaseNav.vue'
 import StaticTeleported from './StaticTeleported.vue'
 import StubAliasParent from './StubAliasParent.vue'
 import StubbedChild from './StubbedChild.vue'
+import StubbedDialogPage from './StubbedDialogPage.vue'
 import StubLocalOwner from './StubLocalOwner.vue'
 import StubParent from './StubParent.vue'
 import StubRenderCell from './StubRenderCell.vue'
@@ -540,6 +541,33 @@ describe('Vapor stubs', () => {
       })
       expect(live.getComponent(Replacement).text()).toBe('replacement')
       expect(live.findComponent(StubbedChild).exists()).toBe(false)
+    })
+
+    test('renders a custom VDOM stub for Vapor but shallow-stubs its recursive child', () => {
+      const Dialog = { template: '<dialog />' }
+      const Replacement = {
+        name: 'Replacement',
+        props: { nested: Boolean },
+        template: `<div class="replacement">
+          <Replacement v-if="!nested" nested /><slot />
+        </div>`
+      }
+      // Render the same definition as an ordinary child in this mount.
+      const Bridge = { render: () => h('aside', [h(Replacement)]) }
+      const page = shallowMount(StubbedDialogPage, {
+        experimentalVapor: true,
+        global: {
+          plugins: [interop],
+          components: { Dialog, Bridge },
+          stubs: { Dialog: Replacement, Bridge: false }
+        }
+      })
+
+      const dialog = page.get('.replacement')
+      expect(dialog.text()).toBe('Dialog content')
+      expect(page.getComponent(Dialog).element).toBe(dialog.element)
+      expect(dialog.find('replacement-stub').exists()).toBe(true)
+      expect(page.find('aside > replacement-stub').exists()).toBe(true)
     })
 
     test('keeps generated stubs app-local and reactive, and honors false opt-outs', async () => {

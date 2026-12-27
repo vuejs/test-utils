@@ -20,13 +20,18 @@ import {
 import { camelize, capitalize, hyphenate } from '../utils/vueShared'
 import { matchName } from '../utils/matchName'
 import { isComponent, isFunctionalComponent, isObjectComponent } from '../utils'
+import { isVaporInstance } from '../utils/getRootNodes'
 import { unwrapLegacyVueExtendComponent } from '../utils/vueCompatSupport'
 import {
   getComponentName,
   getComponentRegisteredName
 } from '../utils/componentName'
 import { config } from '../config'
-import { registerStub, stubDefinitions } from '../stubs'
+import {
+  getOriginalComponentFromStub,
+  registerStub,
+  stubDefinitions
+} from '../stubs'
 
 export type CustomCreateStub = (params: {
   name: string
@@ -305,6 +310,16 @@ export function createStubComponentsTransformer({
   }
 
   return function componentsTransformer(type, instance) {
+    // Only skip this app's custom stub copy on the handoff from Vapor to VDOM.
+    // A recursive render inside that stub has a VDOM owner and is still stubbed.
+    if (
+      app &&
+      isVaporInstance(instance) &&
+      stubDefinitions.has(type) &&
+      getOriginalComponentFromStub(type, app)
+    )
+      return type
+
     let builtIn: keyof typeof DEFAULT_STUBS | undefined
     for (const key in DEFAULT_STUBS) {
       const tag = key as keyof typeof DEFAULT_STUBS
