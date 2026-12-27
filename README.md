@@ -182,11 +182,14 @@ shallow mount. From either wrapper, find a stub by the original child definition
 rather than the replacement, including below a Vapor boundary. A custom VDOM stub
 used in Vapor requires `vaporInteropPlugin`.
 
-Native mounts do not inherit automatic VDOM transition stubs, and
-`global.renderStubDefaultSlot` is unsupported on native mounts. VDOM-rooted
-mounts honor that option for generated stubs inside Vapor descendants too.
-Generated stubs for Transition and TransitionGroup keep their default slot in
-either renderer. Use `false` to keep the real built-in when shallow mounting.
+VDOM-rooted mounts stub `<Transition>` and `<TransitionGroup>` by default,
+including inside Vapor descendants. Set `global.stubs.transition` or
+`global.stubs['transition-group']` to `false` to keep that transition real.
+Native mounts do not inherit these defaults. Generated stubs for either
+transition keep their default slot in both renderers.
+
+VDOM-rooted mounts honor `global.renderStubDefaultSlot` for generated stubs
+inside Vapor descendants too. Native mounts do not support that option.
 VTU generates stubs for children rendered by Vapor without calling
 `config.plugins.createStubs`, including when the root uses VDOM. To supply a
 replacement on that path, pass it explicitly in `global.stubs`.

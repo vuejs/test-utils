@@ -471,26 +471,13 @@ export function createInstance(
     shallow: options?.shallow,
     renderStubDefaultSlot: global.renderStubDefaultSlot
   }
-  const vaporStubs = { ...stubOptions.stubs }
-  if (!stubOptions.shallow) {
-    // Automatic VDOM transition stubs should not affect native Vapor children.
-    const explicitStubs = getComponentsFromStubs(options?.global?.stubs ?? {})
-    for (const key of ['transition', 'transition-group']) {
-      if (vaporStubs[key] === true && !(key in explicitStubs)) {
-        delete vaporStubs[key]
-      }
-    }
-  }
-  if (stubOptions.shallow || Object.values(vaporStubs).some(Boolean)) {
-    installVaporStubs(app, { ...stubOptions, stubs: vaporStubs })
-  }
-  // stubs
-  // even if we are using `mount`, we will still
-  // stub out Transition and Transition Group by default.
   // With interop, record stubs for this app alongside its native Vapor
   // stubs, so lookups never match a stub another mount created.
   const registryApp = rendersVapor(app) ? app : undefined
   if (registryApp) {
+    if (stubOptions.shallow || Object.values(stubOptions.stubs).some(Boolean)) {
+      installVaporStubs(registryApp, stubOptions)
+    }
     registerStub({ source: originalComponent, stub: component }, registryApp)
   }
   installVNodeTransformer(

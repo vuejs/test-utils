@@ -18,7 +18,7 @@ defineProps<{
       <StubbedChild v-if="!hide" :name="name" />
     </KeepAlive>
     <template v-else-if="transition">
-      <Transition :css="false"><p>transition content</p></Transition>
+      <Transition><p v-if="!hide">transition content</p></Transition>
       <TransitionGroup tag="ul" :css="false">
         <li key="one">group content</li>
       </TransitionGroup>

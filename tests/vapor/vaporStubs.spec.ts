@@ -129,19 +129,34 @@ describe('Vapor stubs', () => {
     expect(second.html()).not.toContain('<!--async component-->')
   })
 
-  test('keeps native transitions real by default in a VDOM mount', () => {
-    const parent = {
-      render: () => h(StubParent, { name: 'Ada', transition: true })
-    }
-    const options = { global: { plugins: [interop] } }
-    const real = mount(parent, options)
-    expect(real.get('ul > li').text()).toBe('group content')
-    expect(real.find('transition-stub').exists()).toBe(false)
+  test('stubs transitions inside Vapor children of a VDOM mount by default', async () => {
+    const wrapper = mount(
+      {
+        components: { StubParent },
+        data: () => ({ hide: false }),
+        template: `<button @click="hide = true">Hide</button>
+          <StubParent name="Ada" transition :hide="hide" />`
+      },
+      { global: { plugins: [interop] } }
+    )
+    expect(wrapper.get('p').text()).toBe('transition content')
 
-    const stubbed = mount(parent, {
-      global: { ...options.global, stubs: { 'transition-group': true } }
-    })
-    expect(stubbed.get('transition-group-stub > li').text()).toBe(
+    // The awaited click should remove the panel without waiting for a CSS leave.
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.find('p').exists()).toBe(false)
+    expect(wrapper.get('transition-group-stub > li').text()).toBe(
+      'group content'
+    )
+  })
+
+  test('honors transition stub opt-outs inside Vapor children of a VDOM mount', () => {
+    const wrapper = mount(
+      { render: () => h(StubParent, { name: 'Ada', transition: true }) },
+      { global: { plugins: [interop], stubs: { transition: false } } }
+    )
+
+    expect(wrapper.get('main > p').text()).toBe('transition content')
+    expect(wrapper.get('transition-group-stub > li').text()).toBe(
       'group content'
     )
   })
@@ -575,6 +590,17 @@ describe('Vapor stubs', () => {
         'teleported'
       )
       expect(document.body.querySelector('.static-teleported')).toBeNull()
+    })
+
+    test('keeps both transitions real by default on a native Vapor mount', () => {
+      const wrapper = mount(StubParent, {
+        experimentalVapor: true,
+        props: { name: 'Ada', transition: true }
+      })
+
+      // Transition adds no wrapper; TransitionGroup renders its requested <ul>.
+      expect(wrapper.get('main > p').text()).toBe('transition content')
+      expect(wrapper.get('main > ul > li').text()).toBe('group content')
     })
 
     test('matches native transition built-ins and keeps their default slot content', () => {
