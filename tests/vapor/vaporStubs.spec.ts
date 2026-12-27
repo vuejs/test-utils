@@ -7,8 +7,11 @@ import {
   TransitionGroup,
   defineComponent,
   h,
+  onUnmounted,
+  ref,
   renderSlot,
-  resolveComponent
+  resolveComponent,
+  watch
 } from 'vue'
 import {
   RouterLinkStub,
@@ -21,6 +24,7 @@ import {
 } from '../../src'
 import WithProps from '../components/WithProps.vue'
 import Card from './Card.vue'
+import ConditionalTransitionOutlet from './ConditionalTransitionOutlet.vue'
 import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import Greeting from './Greeting.vue'
 import PascalCaseNav from './PascalCaseNav.vue'
@@ -161,6 +165,43 @@ describe('Vapor stubs', () => {
       'group content'
     )
   })
+
+  test.each(['v-if', 'wrapper.unmount()'])(
+    'unmounts the VDOM child of a stubbed Vapor Transition on %s',
+    async removal => {
+      const pulse = ref(0)
+      const observed = vi.fn()
+      const unmounted = vi.fn()
+      const Child = defineComponent({
+        setup() {
+          watch(pulse, observed, { flush: 'sync' })
+          onUnmounted(unmounted)
+          return () => h('span', 'child')
+        }
+      })
+      const wrapper = mount(
+        {
+          components: { ConditionalTransitionOutlet, Child },
+          props: ['show'],
+          template:
+            '<ConditionalTransitionOutlet :show="show"><Child /></ConditionalTransitionOutlet>'
+        },
+        { props: { show: true }, global: { plugins: [interop] } }
+      )
+      expect(wrapper.get('transition-stub > span').text()).toBe('child')
+      pulse.value++
+      expect(observed).toHaveBeenCalledTimes(1)
+
+      if (removal === 'v-if') await wrapper.setProps({ show: false })
+      else wrapper.unmount()
+
+      // Removing the DOM alone would leave the child's watcher running.
+      pulse.value++
+      expect(observed).toHaveBeenCalledTimes(1)
+      expect(unmounted).toHaveBeenCalledTimes(1)
+      expect(wrapper.findAllComponents(Child)).toHaveLength(0)
+    }
+  )
 
   test('honors transition stub opt-outs inside Vapor children of a VDOM mount', () => {
     const wrapper = mount(

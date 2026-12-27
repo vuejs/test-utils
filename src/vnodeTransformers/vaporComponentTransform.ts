@@ -62,11 +62,11 @@ export function installVaporStubs(
     Vue,
     'setDynamicProps'
   )
-  const createSlot: () => unknown = Reflect.get(Vue, 'createSlot')
-  const insert = Reflect.get(Vue, 'insert') as (
-    block: unknown,
-    el: Element
-  ) => void
+  const setInsertionState: (el: Element) => void = Reflect.get(
+    Vue,
+    'setInsertionState'
+  )
+  const createSlot: () => void = Reflect.get(Vue, 'createSlot')
   const builtIns = new Map<unknown, string>([
     [Reflect.get(Vue, 'VaporTeleport'), 'teleport'],
     [Reflect.get(Vue, 'VaporStaticTeleport'), 'teleport'],
@@ -94,7 +94,11 @@ export function installVaporStubs(
           // Fallthrough attributes can contain live event handlers.
           setDynamicProps(el, [attrs, normalizeStubProps(props)])
         })
-        if (renderSlot) insert(createSlot(), el)
+        if (renderSlot) {
+          // Vue needs the insertion parent at slot creation to unmount VDOM children.
+          setInsertionState(el)
+          createSlot()
+        }
         return el
       }
     })
