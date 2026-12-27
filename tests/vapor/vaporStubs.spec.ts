@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Vue from 'vue'
-import { type Plugin, Transition, TransitionGroup, h } from 'vue'
+import {
+  type Plugin,
+  type Slot,
+  Transition,
+  TransitionGroup,
+  defineComponent,
+  h,
+  renderSlot,
+  resolveComponent
+} from 'vue'
 import {
   RouterLinkStub,
   VaporWrapper,
@@ -10,9 +19,12 @@ import {
   mount,
   shallowMount
 } from '../../src'
+import WithProps from '../components/WithProps.vue'
 import Card from './Card.vue'
+import DiscoveryOutlet from './DiscoveryOutlet.vue'
 import Greeting from './Greeting.vue'
 import PascalCaseNav from './PascalCaseNav.vue'
+import SlottedRenderCell from './SlottedRenderCell.vue'
 import StaticTeleported from './StaticTeleported.vue'
 import StubAliasParent from './StubAliasParent.vue'
 import StubbedChild from './StubbedChild.vue'
@@ -253,6 +265,94 @@ describe('Vapor stubs', () => {
     expect(wrapper.get('cell-child-stub').attributes('row')).toBe('setup row')
     expect(childSetup).not.toHaveBeenCalled()
   })
+
+  test.each([
+    ['VDOM', { template: '<slot />' }],
+    ['Vapor', DiscoveryOutlet]
+  ] as const)(
+    'uses the Vapor author’s local alias inside a %s outlet',
+    async (_, outlet) => {
+      const wrapper = mount(SlottedRenderCell, {
+        experimentalVapor: true,
+        props: { row: 'first', renderCell: row => h(WithProps, { msg: row }) },
+        global: {
+          plugins: [interop],
+          components: {
+            Outlet: { ...outlet, components: { OutletCell: WithProps } }
+          },
+          stubs: { LocalCell: true, OutletCell: true }
+        }
+      })
+
+      // The author calls it LocalCell; the outlet calls it OutletCell.
+      expect(wrapper.get('local-cell-stub').attributes('msg')).toBe('first')
+      await wrapper.setProps({ row: 'second' })
+      expect(wrapper.get('local-cell-stub').attributes('msg')).toBe('second')
+    }
+  )
+
+  test.each([
+    ['VDOM', 'VDOM'],
+    ['Vapor', 'VDOM'],
+    ['Vapor', 'Vapor']
+  ])(
+    'keeps the %s author’s stubs in another app’s %s outlet',
+    async (renderer, outletRenderer) => {
+      let captured: Slot | undefined
+      const Outlet = defineComponent({
+        setup(_, { slots }) {
+          captured = slots.default
+          return () => renderSlot(slots, 'default')
+        }
+      })
+      const plugins = renderer === 'Vapor' ? [interop] : []
+      const options = {
+        props: {
+          row: 'first',
+          renderCell: (row: string) => h(WithProps, { msg: row })
+        },
+        global: {
+          plugins,
+          components: { Outlet },
+          stubs: { WithProps: { template: '<i class="author" />' } }
+        }
+      }
+      const source =
+        renderer === 'Vapor'
+          ? mount(SlottedRenderCell, { ...options, experimentalVapor: true })
+          : mount(
+              {
+                props: ['row', 'renderCell'],
+                template: '<Outlet><component :is="renderCell(row)" /></Outlet>'
+              },
+              options
+            )
+      const SlotOutlet =
+        outletRenderer === 'Vapor' ? DiscoveryOutlet : { template: '<slot />' }
+      const receiver = mount(
+        {
+          render: () =>
+            h('section', [
+              h(resolveComponent('SlotOutlet'), null, { default: captured }),
+              h(WithProps, { msg: 'local' })
+            ])
+        },
+        {
+          global: {
+            plugins,
+            components: { SlotOutlet },
+            stubs: { WithProps: { template: '<b class="receiver" />' } }
+          }
+        }
+      )
+
+      // Both children render in the receiver, but only one was authored there.
+      expect(receiver.get('.receiver').attributes('msg')).toBe('local')
+      expect(receiver.get('.author').attributes('msg')).toBe('first')
+      await source.setProps({ row: 'second' })
+      expect(receiver.get('.author').attributes('msg')).toBe('second')
+    }
+  )
 
   test('uses the VDOM slot author to resolve a local stub alias inside Vapor', () => {
     const SlotChild = { render: () => h('strong', 'real slot child') }

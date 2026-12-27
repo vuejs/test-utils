@@ -12,6 +12,11 @@ type VNodeTransformerArgsType = TransformVNodeArgs[0]
 type InstanceArgsType = TransformVNodeArgs[1]
 type VNodeTransformerInputType = VNodeTransformerArgsType[0]
 
+type InteropOwner = NonNullable<InstanceArgsType> & {
+  vapor?: boolean
+  slotOwner?: InteropOwner | null
+}
+
 type ExtractComponentTypes<T> = T extends ConcreteComponent ? T : never
 
 type VNodeTransformerInputComponentType =
@@ -38,14 +43,14 @@ const dispatchVNodeTransformer: VNodeArgsTransformerFn = (args, instance) => {
   // Vapor render effects set Vue's live currentInstance, which
   // getCurrentInstance() excludes. Vue 3.5 doesn't export this binding.
   const current =
-    vdomOwner || !('currentInstance' in Vue)
+    instance || !('currentInstance' in Vue)
       ? undefined
-      : (Reflect.get(Vue, 'currentInstance') as
-          | (NonNullable<InstanceArgsType> & { vapor?: boolean })
-          | null
-          | undefined)
-  const vaporOwner = current?.vapor ? current : null
-  const owner = vdomOwner ?? vaporOwner
+      : (Reflect.get(Vue, 'currentInstance') as InteropOwner | null)
+  const slotOwner = current?.slotOwner
+  let vaporOwner = !vdomOwner && current?.vapor ? current : null
+  // A forwarded slot keeps its author's aliases and stubs, even across apps.
+  if (slotOwner?.vapor) vaporOwner = slotOwner
+  const owner = vaporOwner ?? vdomOwner
   // vnodes created outside of any component (event handlers, async callbacks)
   // still go through the transformer of the last mounted wrapper
   const transformer = owner
