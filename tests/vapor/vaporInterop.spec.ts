@@ -442,6 +442,7 @@ describe('Vapor interop', () => {
         await child.get('button').trigger('click')
         expect(child.vm).toEqual({ count: 1 })
         expect(child.emitted('change')).toEqual([[1]])
+        expect(child.emitted('click')).toEqual([[expect.any(MouseEvent)]])
         // The child's emit is not the root's.
         expect(wrapper.emitted('change')).toBeUndefined()
 

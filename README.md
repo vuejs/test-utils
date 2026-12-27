@@ -83,9 +83,12 @@ For later changes, prefer a DOM interaction or an existing public method on
 of the component's public API, and await `nextTick()` before asserting the DOM.
 
 `emitted()` records component emits per Vapor instance, including emits during
-setup and before child lookup. Only the mounted Vapor root also records native
-DOM events on the single element root present at mount, if there is one. Names
-declared in the root component's `emits` are recorded only as component emits.
+setup and before child lookup. For native DOM events, the mounted wrapper
+listens only on the single root element present at mount. A child wrapper
+listens on the single root element present at lookup. If the child replaces
+that element, look up the child again to record events on its new root.
+Names declared in `emits` are recorded only as component
+emits, so a declared `click` does not also record the DOM click.
 It requires Vue's development build or a production bundler build with
 `__VUE_PROD_DEVTOOLS__` enabled. If the DevTools hook is unavailable at mount,
 `emitted()` throws.

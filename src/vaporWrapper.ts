@@ -241,10 +241,7 @@ export class VaporWrapper<
 > extends VaporDOMBase {
   readonly vm: Exposed
   protected readonly mountContainer: Element
-  private readonly discoveryScope: Pick<
-    ObservedVaporInstance,
-    'refs' | 'props' | 'attrs'
-  > | null
+  private readonly discoveryScope: ObservedVaporInstance | null
   // Only the mount wrapper owns the app. A discovered child borrows its live index.
   private readonly state:
     | { isRoot: true; app: App; updateProps: UpdateProps; mounted: boolean }
@@ -289,8 +286,6 @@ export class VaporWrapper<
       this.vm = vm
       // Vue can omit _instance without DevTools; CSS DOM queries still work.
       this.discoveryScope = getVaporMountRoot(app)
-      // Only the mount root records native events, on the eligible DOM root at mount time.
-      listenToVaporNativeEvents(app, this.getRootNodes())
       app.onUnmount(() => {
         state.mounted = false
       })
@@ -305,6 +300,9 @@ export class VaporWrapper<
         exposedVMs.set(child, vm)
       }
       this.vm = vm as Exposed
+    }
+    if (this.discoveryScope) {
+      listenToVaporNativeEvents(this.discoveryScope, this.getRootNodes())
     }
     config.plugins.VaporWrapper.extend(this as VaporWrapper)
   }

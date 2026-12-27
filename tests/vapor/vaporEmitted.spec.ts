@@ -111,6 +111,46 @@ describe('Vapor emitted', () => {
     expect(second.emitted()).toEqual({})
   })
 
+  test('records native clicks once per discovered child until it unmounts', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: ['first', 'second'] }
+    })
+    await root.get('button').trigger('click')
+    const [first, second] = root.findAllComponents(Counter)
+    assert(first && second)
+    expect(first.emitted('click')).toBeUndefined()
+
+    const button = root.getComponent(Counter).get('button').element
+    button.click()
+    expect(first.emitted('click')).toEqual([[expect.any(MouseEvent)]])
+    expect(second.emitted('click')).toBeUndefined()
+
+    // A retained button can still dispatch after its component is removed.
+    await root.setProps({ ids: ['second'] })
+    button.click()
+    expect(first.emitted('click')).toHaveLength(1)
+  })
+
+  test('moves native listeners to a discovered child’s replacement root', async () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], conditional: true, show: true }
+    })
+    const child = root.getComponent(ConditionalRoot)
+    const oldButton = child.get('button').element
+    await root.setProps({ show: false })
+    await root.setProps({ show: true })
+
+    const found = root.getComponent(ConditionalRoot)
+    oldButton.dispatchEvent(new Event('focus'))
+    const focus = new Event('focus')
+    found.element.dispatchEvent(focus)
+    expect(child.emitted('focus')).toEqual([[focus]])
+    await found.trigger('click')
+    expect(child.emitted('click')).toEqual([['component']])
+  })
+
   test('records setup emits from a discovered Vapor child', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,

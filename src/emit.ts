@@ -75,6 +75,7 @@ type VaporDevtoolsState = {
   // Descendants keyed by UID in mount-notification order. Cached instances
   // stay indexed on deactivation and are filtered during lookup.
   children: Map<number, ObservedChild>
+  nativeListeners: Map<number, { element: Element; cleanup: () => void }>
 }
 const vaporApps = new WeakMap<App, VaporDevtoolsState>()
 // Teleported Vapor DOM has no path back to its app, so keep live apps here.
@@ -167,17 +168,27 @@ export function emittedVapor<T>(
   return allEvents as Record<string, T[]>
 }
 
-export function listenToVaporNativeEvents(app: App, roots: Node[]) {
-  const state = vaporApps.get(app)
-  const instance = getVaporMountRoot(app)
+export function listenToVaporNativeEvents(
+  instance: ObservedVaporInstance,
+  roots: Node[]
+) {
+  const state = vaporApps.get(instance.appContext.app)
+  if (!state?.supported) return
+
   const element = singleElementRoot(roots)
-  if (!state?.supported || !instance || !element) return
+  const previous = state.nativeListeners.get(instance.uid)
+  if (previous?.element === element) return
+  previous?.cleanup()
+  if (!element) {
+    state.nativeListeners.delete(instance.uid)
+    return
+  }
 
   const { emits } = instance.type as ComponentOptions
   const cleanup = attachNativeListeners(element, emits, (name, args) => {
     if (state.history) recordVaporEvent(state.history, instance, name, args)
   })
-  app.onUnmount(cleanup)
+  state.nativeListeners.set(instance.uid, { element, cleanup })
 }
 
 export const attachEmitListener = () => {
@@ -190,13 +201,16 @@ export function attachVaporEmitListener(app: App) {
   const state: VaporDevtoolsState = {
     supported: false,
     history: new WeakMap(),
-    children: new Map()
+    children: new Map(),
+    nativeListeners: new Map()
   }
   vaporApps.set(app, state)
   liveVaporApps.add(app)
   app.onUnmount(() => {
     state.history = undefined
     state.children.clear()
+    state.nativeListeners.forEach(({ cleanup }) => cleanup())
+    state.nativeListeners.clear()
   })
 
   const target = getGlobalThis()
@@ -395,6 +409,8 @@ const recorder = {
     const state = vaporApps.get(appContext.app)
     if (state) {
       state.children.delete(uid)
+      state.nativeListeners.get(uid)?.cleanup()
+      state.nativeListeners.delete(uid)
       // Native Vapor roots don't go through VueWrapper.unmount(). A VDOM
       // root with interop keeps its history, as without interop.
       if (component === root && 'vapor' in component) {
