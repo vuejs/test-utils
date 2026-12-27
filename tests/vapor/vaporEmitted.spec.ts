@@ -253,4 +253,22 @@ describe('Vapor emitted', () => {
     expect(first.emitted()).toEqual({})
     expect(second.emitted('change')).toEqual([[1], [2]])
   })
+
+  test('keeps recording VDOM events when a Vapor plugin throws during mount', () => {
+    const vdom = mount({ emits: ['change'], template: '<div />' })
+    vdom.vm.$emit('change', 'before')
+
+    const plugin = () => {
+      throw new Error('plugin failed')
+    }
+    expect(() =>
+      mount(EventRoot, {
+        experimentalVapor: true,
+        global: { plugins: [plugin] }
+      })
+    ).toThrow('plugin failed')
+
+    vdom.vm.$emit('change', 'after')
+    expect(vdom.emitted('change')).toEqual([['before'], ['after']])
+  })
 })

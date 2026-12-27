@@ -216,6 +216,7 @@ function createVaporInstance(
     }
   }
   const app = createVaporApp(root)
+  attachEmitListener()
   const global = mergeGlobalProperties(options.global)
   if (usesStubs) {
     const stubOptions = {
