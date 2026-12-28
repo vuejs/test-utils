@@ -3,6 +3,9 @@
  * @vitest-environment node
  */
 
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { ModuleKind, transpileModule } from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import {
   Transition,
@@ -13,10 +16,45 @@ import {
   onServerPrefetch,
   ref
 } from 'vue'
+import { compileScript, parse } from '@vue/compiler-sfc'
 import { renderToString as baseRenderToString } from '@vue/server-renderer'
 import { renderToString } from '../src'
+import Greeting from './vapor/Greeting.vue'
 
 describe('renderToString', () => {
+  it('renders an SSR-compiled Vapor SFC with props in Node', async () => {
+    expect(typeof window).toBe('undefined')
+    expect(typeof document).toBe('undefined')
+
+    expect(
+      await renderToString(Greeting, { props: { name: '<Ada & Lin>' } })
+    ).toBe('<p>Hello, &lt;Ada &amp; Lin&gt;!</p>')
+  })
+
+  it('renders a Vapor SFC with an inline SSR template', async () => {
+    const filename = new URL('./vapor/Greeting.vue', import.meta.url)
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), {
+      filename: 'Greeting.vue'
+    })
+    const { content } = compileScript(descriptor, {
+      id: 'inline-greeting',
+      inlineTemplate: true,
+      templateOptions: { ssr: true }
+    })
+    const { outputText } = transpileModule(content, {
+      compilerOptions: { module: ModuleKind.CommonJS }
+    })
+    const exports = {} as { default: typeof Greeting }
+    new Function('exports', 'require', outputText)(
+      exports,
+      createRequire(import.meta.url)
+    )
+
+    expect(
+      await renderToString(exports.default, { props: { name: '<Ada & Lin>' } })
+    ).toBe('<p>Hello, &lt;Ada &amp; Lin&gt;!</p>')
+  })
+
   it('returns a promise', async () => {
     const Component = defineComponent({
       template: '<div>{{ text }}</div>',

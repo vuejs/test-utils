@@ -644,12 +644,18 @@ describe('Vapor native mount', () => {
   })
 
   describe('unsupported options', () => {
-    test('rejects rendering a Vapor root to a string', () => {
+    test('rejects rendering a client-compiled Vapor root to a string', () => {
+      expect(() => renderToString(ExposedCounter)).toThrow(
+        'renderToString requires a Vapor component compiled for SSR'
+      )
+    })
+
+    test('rejects the DOM mounting opt-in for renderToString', () => {
       expect(() =>
         // @ts-expect-error The Vapor opt-in is for DOM mounting, not SSR.
         renderToString(ExposedCounter, { experimentalVapor: true })
       ).toThrow(
-        'renderToString is not supported for experimental Vapor mounting'
+        'experimentalVapor is only supported for DOM mounting, not renderToString'
       )
     })
 

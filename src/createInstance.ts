@@ -389,13 +389,25 @@ function createVaporInstance(
 export function createInstance(
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
   inputComponent: DefineComponent<{}, {}, any, any, any, any>,
-  options?: MountingOptions<any> & Record<string, any>
+  options?: MountingOptions<any> & Record<string, any>,
+  isSSR = false
 ) {
   const originalComponent = unwrapLegacyVueExtendComponent(inputComponent)
   const isVapor = !!(originalComponent as any).__vapor
   const useVapor = !!options?.experimentalVapor
   if (isVapor && !useVapor) {
-    throw new Error('Mount Vapor components with experimentalVapor: true')
+    if (!isSSR) {
+      throw new Error('Mount Vapor components with experimentalVapor: true')
+    }
+    // Vue uses the VDOM server renderer for both forms of Vapor SSR output.
+    if (
+      typeof (originalComponent as any).ssrRender !== 'function' &&
+      (originalComponent as any).__ssrInlineRender !== true
+    ) {
+      throw new Error(
+        'renderToString requires a Vapor component compiled for SSR'
+      )
+    }
   }
   if (useVapor) {
     if (!isVapor) {

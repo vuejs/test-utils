@@ -16,9 +16,9 @@ export function renderToString(component: any, options?: any): Promise<string> {
     )
   }
 
-  if (component.__vapor || options?.experimentalVapor) {
+  if (options?.experimentalVapor) {
     throw new Error(
-      'renderToString is not supported for experimental Vapor mounting'
+      'experimentalVapor is only supported for DOM mounting, not renderToString'
     )
   }
 
@@ -26,6 +26,6 @@ export function renderToString(component: any, options?: any): Promise<string> {
     console.warn('attachTo option is not available for renderToString')
   }
 
-  const { app } = createInstance(component, options)
+  const { app } = createInstance(component, options, true)
   return baseRenderToString(app)
 }
