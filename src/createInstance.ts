@@ -210,6 +210,8 @@ function createVaporInstance(
   // Vue copies app root props once. Pass a reactive v-bind source to the
   // mounted component through a Vapor root, so setProps updates it in place.
   // Mark the keys as dynamic so Vue tracks fallthrough attrs added after mount.
+  // Vue doesn't export VaporComponentFlags.DYNAMIC_PROPS; it is hardcoded as its
+  // value should not change once 3.6 is stable.
   const root: ComponentOptions = {
     __vapor: true,
     setup(_, { expose }) {
