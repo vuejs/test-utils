@@ -45,6 +45,7 @@ export type EventInterface =
   | 'SVGZoomEvent'
   | 'SensorEvent'
   | 'StorageEvent'
+  | 'SubmitEvent'
   | 'TimeEvent'
   | 'TouchEvent'
   | 'TrackEvent'
@@ -841,7 +842,7 @@ const domEvents = {
     cancelable: false
   },
   submit: {
-    eventInterface: 'Event',
+    eventInterface: 'SubmitEvent',
     bubbles: true,
     cancelable: true
   },
