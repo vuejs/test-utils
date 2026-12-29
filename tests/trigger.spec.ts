@@ -353,6 +353,29 @@ describe('trigger', () => {
         expect(clickHandler).toHaveBeenCalledTimes(1)
       }
     })
+
+    it('respects disabled fieldsets and their first legend', async () => {
+      const onClick = vi.fn<(event: MouseEvent) => void>()
+      const wrapper = mount({
+        template: `
+          <fieldset disabled>
+            <legend><button id="legend" @click="onClick">Help</button></legend>
+            <button id="save" @click="onClick">Save</button>
+          </fieldset>
+        `,
+        methods: { onClick }
+      })
+
+      const save = wrapper.get<HTMLButtonElement>('#save')
+      save.element.click()
+      expect(onClick).not.toHaveBeenCalled()
+
+      await save.trigger('click')
+      expect(onClick).not.toHaveBeenCalled()
+
+      await wrapper.get('#legend').trigger('click')
+      expect(onClick).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('event modifiers', () => {
