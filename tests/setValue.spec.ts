@@ -237,6 +237,31 @@ describe('setValue', () => {
   })
 
   describe('on radio and checkbox', () => {
+    it.each(['CHECKBOX', 'RaDiO'])(
+      'sets checked without changing the value for input type %s',
+      async type => {
+        const wrapper = mount({
+          render: () => h('input', { type, value: 'choice' })
+        })
+        const input = wrapper.get('input')
+
+        await input.setValue(true)
+
+        expect(input.element.checked).toBe(true)
+        expect(input.element.value).toBe('choice')
+      }
+    )
+
+    it('rejects clearing a radio with a mixed-case type', async () => {
+      const wrapper = mount({
+        render: () => h('input', { type: 'RaDiO', checked: true })
+      })
+      const input = wrapper.get('input')
+
+      await expect(input.setValue(false)).rejects.toThrow('type="radio"')
+      expect(input.element.checked).toBe(true)
+    })
+
     it('selects a checkbox by passing a value', async () => {
       const wrapper = mount(ComponentWithInput)
       const checkbox = wrapper.find<HTMLInputElement>('input[type=checkbox]')
