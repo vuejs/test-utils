@@ -6,6 +6,24 @@ import type { KeyName } from '../src/createDomEvent'
 import { codesByKeyName, keyCodesByKeyName } from '../src/createDomEvent'
 
 describe('trigger', () => {
+  it('dispatches a SubmitEvent with the form submitter', async () => {
+    const handler = vi.fn()
+    const wrapper = mount({
+      template: '<form @submit.prevent="handler"><button>Save</button></form>',
+      methods: { handler }
+    })
+
+    await wrapper.trigger('submit')
+    const event = handler.mock.calls[0]![0]
+    expect(event).toBeInstanceOf(SubmitEvent)
+    expect(event.submitter).toBeNull()
+    expect(event.defaultPrevented).toBe(true)
+
+    const submitter = wrapper.get('button').element
+    await wrapper.trigger('submit', { submitter })
+    expect(handler.mock.calls[1]![0].submitter).toBe(submitter)
+  })
+
   describe('on click', () => {
     it('works on the root element', async () => {
       const Component = defineComponent({
