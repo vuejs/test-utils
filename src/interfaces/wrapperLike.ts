@@ -9,6 +9,11 @@ import type {
   RefSelector
 } from '../types'
 import type { VueWrapper } from '../vueWrapper'
+import type {
+  VaporDefinition,
+  VaporDefinitionSelector,
+  VaporMatch
+} from '../vaporWrapper'
 import type { ComponentPublicInstance, FunctionalComponent } from 'vue'
 import type { DOMWrapper } from '../domWrapper'
 
@@ -33,6 +38,9 @@ export default interface WrapperLike {
   findAll<T extends Element>(selector: string): DOMWrapper<T>[]
   findAll(selector: string): DOMWrapper<Element>[]
 
+  findComponent<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T>
   findComponent<T extends never>(selector: string): WrapperLike
   findComponent<T extends DefinedComponent>(
     selector: T | Exclude<FindComponentSelector, FunctionalComponent<any>>
@@ -59,6 +67,9 @@ export default interface WrapperLike {
   ): VueWrapper<T>
   findComponent(selector: FindComponentSelector): WrapperLike
 
+  findAllComponents<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T>[]
   findAllComponents<T extends never>(selector: string): WrapperLike[]
   findAllComponents<T extends DefinedComponent>(
     selector: T | Exclude<FindAllComponentsSelector, FunctionalComponent<any>>
@@ -98,6 +109,9 @@ export default interface WrapperLike {
     selector: string | RefSelector
   ): Omit<DOMWrapper<T>, 'exists'>
 
+  getComponent<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T> & { exists: never }
   getComponent<T extends never>(selector: string): Omit<WrapperLike, 'exists'>
   getComponent<T extends DefinedComponent>(
     selector: T | Exclude<FindComponentSelector, FunctionalComponent<any>>

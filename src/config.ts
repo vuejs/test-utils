@@ -2,6 +2,7 @@ import type { GlobalMountOptions, Stub } from './types'
 import type { VueWrapper } from './vueWrapper'
 import type { DOMWrapper } from './domWrapper'
 import type { CustomCreateStub } from './vnodeTransformers/stubComponentsTransformer'
+import type { VaporWrapper } from './vaporWrapper'
 
 export interface GlobalConfigOptions {
   global: Required<Omit<GlobalMountOptions, 'stubs'>> & {
@@ -10,6 +11,7 @@ export interface GlobalConfigOptions {
   plugins: {
     VueWrapper: Pluggable<VueWrapper>
     DOMWrapper: Pluggable<DOMWrapper<Node>>
+    VaporWrapper: Pluggable<VaporWrapper>
     createStubs?: CustomCreateStub
   }
   /**
@@ -88,7 +90,8 @@ function createConfig(): GlobalConfigOptions {
     },
     plugins: {
       VueWrapper: new Pluggable(),
-      DOMWrapper: new Pluggable()
+      DOMWrapper: new Pluggable(),
+      VaporWrapper: new Pluggable()
     }
   }
 }
@@ -98,3 +101,6 @@ const sharedState = globalThis as Record<PropertyKey, unknown>
 export const config: GlobalConfigOptions =
   (sharedState[configKey] as GlobalConfigOptions | undefined) ??
   (sharedState[configKey] = createConfig())
+
+// An older build may have initialized the shared config without this registry.
+config.plugins.VaporWrapper ??= new Pluggable()

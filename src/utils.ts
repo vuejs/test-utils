@@ -1,10 +1,15 @@
-import type { GlobalMountOptions, RefSelector, Stub, Stubs } from './types'
+import type {
+  GlobalMountOptions,
+  RefSelector,
+  Stub,
+  Stubs,
+  VaporDirectiveStub
+} from './types'
 import type {
   Component,
   ComponentOptions,
   ComponentPublicInstance,
   ConcreteComponent,
-  Directive,
   FunctionalComponent
 } from 'vue'
 import { config } from './config'
@@ -208,16 +213,23 @@ export function getComponentsFromStubs(
   ) as Record<string, Component | boolean>
 }
 
+export const isVaporDirectiveStub = (
+  value: unknown
+): value is VaporDirectiveStub =>
+  isObject(value) && typeof value.vapor === 'function'
+
 export function getDirectivesFromStubs(
   stubs: Stubs
-): Record<string, Directive | true> {
+): Record<string, Exclude<Stub, false>> {
   const normalizedStubs = convertStubsToRecord(stubs)
 
   return Object.fromEntries(
-    Object.entries(normalizedStubs)
-      .filter(([key, value]) => isDirectiveKey(key) && value !== false)
-      .map(([key, value]) => [key.substring(1), value])
-  ) as Record<string, Directive>
+    Object.entries(normalizedStubs).flatMap(([key, value]) =>
+      isDirectiveKey(key) && value !== false
+        ? [[key.substring(1), value] as const]
+        : []
+    )
+  )
 }
 
 export function hasSetupState(

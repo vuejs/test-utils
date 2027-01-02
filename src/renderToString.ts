@@ -16,10 +16,16 @@ export function renderToString(component: any, options?: any): Promise<string> {
     )
   }
 
+  if (options?.experimentalVapor) {
+    throw new Error(
+      'experimentalVapor is only supported for DOM mounting, not renderToString'
+    )
+  }
+
   if (options?.attachTo) {
     console.warn('attachTo option is not available for renderToString')
   }
 
-  const { app } = createInstance(component, options)
+  const { app } = createInstance(component, options, true)
   return baseRenderToString(app)
 }

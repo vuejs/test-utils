@@ -15,6 +15,11 @@ import { createDOMEvent } from './createDomEvent'
 import type { DomEventNameWithModifier } from './constants/dom-events'
 import type { VueWrapper } from './vueWrapper'
 import type {
+  VaporDefinition,
+  VaporDefinitionSelector,
+  VaporMatch
+} from './vaporWrapper'
+import type {
   DefinedComponent,
   FindAllComponentsSelector,
   FindComponentSelector,
@@ -23,19 +28,32 @@ import type {
   VueNode
 } from './types'
 import type WrapperLike from './interfaces/wrapperLike'
-import { find, matches, matchesDefinition } from './utils/find'
+import type { VaporWrapper } from './vaporWrapper'
+import { type ObservedChild, getObservedChildren } from './emit'
+import {
+  find,
+  findIndexedComponents,
+  findVaporRefTarget,
+  matches,
+  matchesDefinition,
+  matchesInstanceDefinition
+} from './utils/find'
 import { createWrapperError } from './errorWrapper'
 import { isElementVisible } from './utils/isElementVisible'
 import { isElement } from './utils/isElement'
+import { isDiscoverable } from './utils/componentDiscovery'
+import { isVaporInstance } from './utils/getRootNodes'
 import type { DOMWrapper } from './domWrapper'
 import {
   createDOMWrapper,
-  createVdomChildWrapper,
-  createVueWrapper
+  createVueWrapper,
+  wrapComponent
 } from './wrapperFactory'
 import { stringifyNode } from './utils/stringifyNode'
 import type { HTMLBeautifyOptions } from 'js-beautify'
 import beautify from 'js-beautify'
+
+type ComponentMatch = WrapperLike | VaporWrapper<any, any, any>
 
 export default abstract class BaseWrapper<
   ElementType extends Node
@@ -72,12 +90,7 @@ export default abstract class BaseWrapper<
   find<T extends Node = Node>(selector: string | RefSelector): DOMWrapper<T>
   find(selector: string | RefSelector): DOMWrapper<Node> {
     if (typeof selector === 'object' && 'ref' in selector) {
-      const currentComponent = this.getCurrentComponent()
-      if (!currentComponent) {
-        return createWrapperError('DOMWrapper')
-      }
-
-      let result = currentComponent.refs[selector.ref]
+      let result = this.getComponentRefs()?.[selector.ref]
 
       // When using ref inside v-for, then refs contains array of component instances and nodes
       if (Array.isArray(result)) {
@@ -111,6 +124,9 @@ export default abstract class BaseWrapper<
   }
 
   // searching by string without specifying component results in WrapperLike object
+  findComponent<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T>
   findComponent<T extends never>(selector: string): WrapperLike
   // Find Component Options aka plain object
   findComponent<
@@ -168,13 +184,10 @@ export default abstract class BaseWrapper<
   // catch all declaration
   findComponent<T extends never>(selector: FindComponentSelector): WrapperLike
 
-  findComponent(selector: FindComponentSelector): WrapperLike {
-    const currentComponent = this.getCurrentComponent()
-    if (!currentComponent) {
-      return createWrapperError('VueWrapper')
-    }
-
+  findComponent(selector: FindComponentSelector): ComponentMatch {
     if (typeof selector === 'object' && 'ref' in selector) {
+      const currentComponent = this.getCurrentComponent()
+      if (!currentComponent) return createWrapperError('VueWrapper')
       let result = currentComponent.refs[selector.ref]
 
       // When using ref inside v-for, then refs contains array of component instances
@@ -183,47 +196,76 @@ export default abstract class BaseWrapper<
       }
 
       if (result && !(result instanceof Node)) {
-        return createVueWrapper(null, result as ComponentPublicInstance)
-      } else {
-        return createWrapperError('VueWrapper')
+        if ((result as ComponentPublicInstance).$) {
+          return createVueWrapper(null, result as ComponentPublicInstance)
+        }
+        // A ref to a Vapor child holds its exposed bindings, not an instance.
+        const vapor = findVaporRefTarget(currentComponent, result as object)
+        if (vapor) return wrapComponent(vapor)
       }
+      return createWrapperError('VueWrapper')
     }
 
-    let rootComponent: ComponentInternalInstance | undefined
+    const currentComponent = this.getDiscoveryComponent()
+    if (!currentComponent) return createWrapperError('VueWrapper')
+    if (isVaporInstance(currentComponent)) {
+      const [component] = this.findInVaporScope(
+        currentComponent,
+        selector,
+        true
+      )
+      return component
+        ? wrapComponent(component)
+        : createWrapperError('VueWrapper')
+    }
+
+    let rootComponent: ObservedChild | undefined
     if (
       matches(currentComponent.vnode, selector) &&
       this.element.contains(currentComponent.vnode.el as Node)
     ) {
       // Only CSS selectors can resolve to the component rendered at the root.
+      // Vue types the interop instance as a VDOM one.
+      const rendered = currentComponent.subTree
+        .component as ObservedChild | null
       rootComponent =
         typeof selector === 'string'
-          ? (currentComponent.subTree.component ?? currentComponent)
+          ? (rendered ?? currentComponent)
           : currentComponent
-      if (
+      // A Vapor child in an inactive branch is not found, as by definition.
+      if (isVaporInstance(rootComponent) && !isDiscoverable(rootComponent)) {
+        rootComponent = undefined
+      } else if (
         typeof selector === 'string' ||
-        matchesDefinition(rootComponent.vnode, selector)
+        matchesDefinition(currentComponent.vnode, selector)
       ) {
-        return createVdomChildWrapper(rootComponent)
+        return wrapComponent(rootComponent)
       }
     }
 
     // rank the candidates before wrapping one of them: a component rendered
     // from the selector wins over the root, which wins over others sharing its name
-    const candidates = find(currentComponent.subTree, selector)
+    const candidates = find(currentComponent, selector)
     const ranked = [
-      ...candidates.filter(c => matchesDefinition(c.vnode, selector)),
+      ...candidates.filter(c => matchesInstanceDefinition(c, selector)),
       ...(rootComponent ? [rootComponent] : []),
-      ...candidates.filter(c => !matchesDefinition(c.vnode, selector))
+      ...candidates.filter(c => !matchesInstanceDefinition(c, selector))
     ]
     for (const component of ranked) {
-      const wrapper = createVdomChildWrapper(component)
-      if (component === rootComponent || this.ownsComponent(wrapper)) {
+      const wrapper = wrapComponent(component)
+      if (
+        component === rootComponent ||
+        this.ownsComponent(component, wrapper, selector)
+      ) {
         return wrapper
       }
     }
     return createWrapperError('VueWrapper')
   }
 
+  findAllComponents<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T>[]
   findAllComponents<T extends never>(selector: string): WrapperLike[]
   findAllComponents<T extends DefinedComponent>(
     selector: T | Exclude<FindAllComponentsSelector, FunctionalComponent<any>>
@@ -253,19 +295,48 @@ export default abstract class BaseWrapper<
     selector: FindAllComponentsSelector
   ): WrapperLike[]
 
-  findAllComponents(selector: FindAllComponentsSelector): WrapperLike[] {
-    const currentComponent = this.getCurrentComponent()
+  findAllComponents(selector: FindAllComponentsSelector): ComponentMatch[] {
+    const currentComponent = this.getDiscoveryComponent()
     if (!currentComponent) {
       return []
     }
+    if (isVaporInstance(currentComponent)) {
+      return this.findInVaporScope(currentComponent, selector, false).map(
+        component => wrapComponent(component)
+      )
+    }
 
-    return find(currentComponent.subTree, selector)
-      .map(createVdomChildWrapper)
-      .filter(wrapper => this.ownsComponent(wrapper))
+    return find(currentComponent, selector).flatMap(component => {
+      const wrapper = wrapComponent(component)
+      return this.ownsComponent(component, wrapper, selector) ? [wrapper] : []
+    })
+  }
+
+  private findInVaporScope(
+    scope: ObservedChild,
+    selector: FindAllComponentsSelector,
+    firstOnly: boolean
+  ) {
+    const app = scope.appContext.app
+    const index = getObservedChildren(app)
+    return index
+      ? findIndexedComponents(
+          index,
+          scope,
+          selector,
+          app._container.getRootNode(),
+          firstOnly,
+          this.element
+        )
+      : []
   }
 
   // whether a component found under the current component is inside this wrapper
-  protected ownsComponent(_wrapper: WrapperLike): boolean {
+  protected ownsComponent(
+    _component: ObservedChild,
+    _wrapper: Pick<WrapperLike, 'element'>,
+    _selector: FindAllComponentsSelector
+  ): boolean {
     return true
   }
   abstract setValue(value?: any): Promise<void>
@@ -342,9 +413,14 @@ export default abstract class BaseWrapper<
       return result
     }
 
-    throw new Error(`Unable to get ${selector} within: ${this.html()}`)
+    const target =
+      typeof selector === 'string' ? selector : `ref ${selector.ref}`
+    throw new Error(`Unable to get ${target} within: ${this.html()}`)
   }
 
+  getComponent<T extends VaporDefinition>(
+    selector: VaporDefinitionSelector<T>
+  ): VaporMatch<T> & { exists: never }
   getComponent<T extends never>(selector: string): Omit<WrapperLike, 'exists'>
   getComponent<T extends DefinedComponent>(
     selector: T | Exclude<FindComponentSelector, FunctionalComponent<any>>
@@ -374,7 +450,9 @@ export default abstract class BaseWrapper<
   getComponent<T extends never>(
     selector: FindComponentSelector
   ): Omit<WrapperLike, 'exists'>
-  getComponent(selector: FindComponentSelector): Omit<WrapperLike, 'exists'> {
+  getComponent(
+    selector: FindComponentSelector
+  ): Omit<ComponentMatch, 'exists'> {
     const result = this.findComponent(selector)
 
     if (result.exists()) {
@@ -420,6 +498,15 @@ export default abstract class BaseWrapper<
   }
 
   protected abstract getCurrentComponent(): ComponentInternalInstance | void
+
+  // The component whose tree a definition, name or CSS lookup searches.
+  protected getDiscoveryComponent(): ObservedChild | void {
+    return this.getCurrentComponent()
+  }
+
+  protected getComponentRefs(): Record<string, unknown> | undefined {
+    return this.getCurrentComponent()?.refs
+  }
 
   async trigger(
     eventString: DomEventNameWithModifier,
