@@ -1,5 +1,5 @@
 <script setup vapor lang="ts"></script>
 
 <template>
-  <GlobalChild />
+  <GlobalChild>slot content</GlobalChild>
 </template>

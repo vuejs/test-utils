@@ -304,6 +304,55 @@ describe('Vapor native mount', () => {
   })
 
   describe('directives', () => {
+    test('stubs registry directives without changing direct imports or later mounts', () => {
+      const original = config.global.stubs
+      const write = (text: string) => (el: Element) => {
+        el.textContent = text
+      }
+      const options = {
+        experimentalVapor: true as const,
+        global: {
+          plugins: [
+            (app: App) => {
+              app.directive('appLabel', write('App'))
+            }
+          ]
+        }
+      }
+      const labels = (
+        stubs?: Record<string, boolean | ((el: Element) => void)>
+      ) =>
+        mount(DirectiveSources, {
+          ...options,
+          global: { ...options.global, stubs }
+        })
+          .findAll('p')
+          .map(p => p.text())
+
+      config.global.stubs = {
+        ...original,
+        vAppLabel: true,
+        vLocalLabel: true,
+        vLabel: true
+      }
+      try {
+        // The paragraphs use an app registration, a local registration, and
+        // a direct import. Only the first two go through directive stubbing.
+        expect(labels()).toEqual(['', '', 'Original'])
+        expect(
+          labels({ vAppLabel: false, vLocalLabel: write('Local stub') })
+        ).toEqual(['App', 'Local stub', 'Original'])
+        expect(
+          labels({ vAppLabel: write('App stub'), vLocalLabel: false })
+        ).toEqual(['App stub', 'Original', 'Original'])
+        // The two overrides above must not mutate the shared defaults.
+        expect(labels()).toEqual(['', '', 'Original'])
+      } finally {
+        config.global.stubs = original
+      }
+      expect(labels()).toEqual(['App', 'Original', 'Original'])
+    })
+
     test('uses the app directive only when the template resolves it globally', () => {
       const replacement = (el: Element) => {
         el.textContent = 'Replacement'
@@ -691,13 +740,13 @@ describe('Vapor native mount', () => {
       }
     )
 
-    test('rejects directive stubs in native Vapor mounts', () => {
+    test('rejects VDOM object directive stubs in native Vapor mounts', () => {
       expect(() =>
         mount(ExposedCounter, {
           experimentalVapor: true,
-          global: { stubs: { vFocus: true } }
+          global: { stubs: { vFocus: { mounted() {} } } }
         })
-      ).toThrow('does not support: global.stubs (directives)')
+      ).toThrow('does not support: global.stubs (object directives)')
     })
   })
 

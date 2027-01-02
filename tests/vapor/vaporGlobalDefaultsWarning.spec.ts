@@ -21,10 +21,15 @@ describe('ignored config.global defaults on Vapor mounts', () => {
     ['Test Utils defaults', {}, []],
     ['mixins', { mixins: [{}] }, ['mixins']],
     ['mocks', { mocks: { $t: () => '' } }, ['mocks']],
-    ['stubs', { stubs: { Child: true } }, ['stubs']],
-    ['array stubs', { stubs: ['Child'] }, ['stubs']],
-    ['custom transition stub', { stubs: { transition: {} } }, ['stubs']],
-    ['disabled stubs', { stubs: { Child: false, transition: false } }, []],
+    ['component stubs', { stubs: { Child: true, transition: {} } }, []],
+    ['directive stubs', { stubs: { vFocus: true } }, []],
+    ['array directive stubs', { stubs: ['Child', 'vFocus'] }, []],
+    [
+      'object directive stubs',
+      { stubs: { vFocus: { mounted() {} } } },
+      ['stubs (object directives)']
+    ],
+    ['disabled directive stubs', { stubs: { vFocus: false } }, []],
     [
       'renderStubDefaultSlot',
       { renderStubDefaultSlot: true },
@@ -41,12 +46,13 @@ describe('ignored config.global defaults on Vapor mounts', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const Child = defineComponent({ render: () => h('p', 'VDOM') })
 
-    // Test Utils' own transition stubs are not user defaults.
+    config.global.stubs = { ...config.global.stubs, Child: true }
+    // Neither the built-in transition defaults nor configured components warn.
     mount(Greeting, { experimentalVapor: true, props: { name: 'Ada' } })
     expect(warn).not.toHaveBeenCalled()
 
     config.global.mocks = { $t: () => 'translated' }
-    config.global.stubs = { ...config.global.stubs, Child: true }
+    config.global.stubs = { ...config.global.stubs, vFocus: { mounted() {} } }
 
     // VDOM mounts still use these defaults, so they never warn.
     mount(Child)
@@ -55,7 +61,7 @@ describe('ignored config.global defaults on Vapor mounts', () => {
     mount(Greeting, { experimentalVapor: true, props: { name: 'Ada' } })
     expect(warn).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalledWith(
-      'Vapor mounting ignores VDOM-only defaults set in config.global: mocks, stubs. They still apply to VDOM mounts.'
+      'Vapor mounting ignores VDOM-only defaults set in config.global: mocks, stubs (object directives). They still apply to VDOM mounts.'
     )
 
     config.global.mixins = [{}]

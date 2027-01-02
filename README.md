@@ -184,14 +184,18 @@ and `unknown` can include `DOMWrapper` in their return types. Check `'vm' in chi
 before using component-only methods when a functional match is possible.
 
 Mounting-option mixins/mocks and SSR are unsupported. Defaults set in
-`config.global` for VDOM tests (mocks, mixins, stubs and
+`config.global` for VDOM tests (mocks, mixins, object directive stubs and
 `renderStubDefaultSlot`) are ignored for Vapor mounts without changing those
 defaults for VDOM mounts. The first Vapor mount that ignores user-set defaults
 logs a one-time warning listing them. Existing VDOM mounting remains compatible
 with Vue 3.5.
 
-With a Vue **development** build, native Vapor mounts accept `global.stubs` for
-components and support `shallow: true` or
+With a Vue **development** build, native Vapor mounts inherit component stubs from
+`config.global.stubs`. A per-mount `global.stubs` entry with the same key replaces
+the default for that mount, or skips it when set to `false`. If the Vue build
+does not support Vapor stubbing, native mounts skip inherited stubs
+with a one-time warning. Per-mount stubs and shallow mounts still require that
+support. Native mounts also support `shallow: true` or
 `shallowMount(Component, { experimentalVapor: true })`. If an alias does not
 match, use the component's definition name. VTU cannot distinguish two aliases
 of the same definition in the same parent. Use `false` to keep a child real in a
@@ -199,17 +203,17 @@ shallow mount. From either wrapper, find a stub by the original child definition
 rather than the replacement, including below a Vapor boundary. A custom VDOM stub
 used in Vapor requires `vaporInteropPlugin`.
 
-VDOM-rooted mounts stub `<Transition>` and `<TransitionGroup>` by default,
-including inside Vapor descendants. Set `global.stubs.transition` or
-`global.stubs['transition-group']` to `false` to keep that transition real.
-Native mounts do not inherit these defaults. Generated stubs for either
-transition keep their default slot in both renderers.
+Both VDOM and native Vapor mounts stub `<Transition>` and `<TransitionGroup>`
+by default, including inside Vapor descendants of VDOM mounts. Use the
+`transition` and `transition-group` keys in `global.stubs` to replace the
+default stubs or set them to `false` to keep the real transitions. Generated
+transition stubs keep their default slots in both renderers.
 
 VDOM-rooted mounts honor `global.renderStubDefaultSlot` for generated stubs
 inside Vapor descendants too. Native mounts do not support that option.
 VTU generates stubs for children rendered by Vapor without calling
 `config.plugins.createStubs`, including when the root uses VDOM. To supply a
-replacement on that path, pass it explicitly in `global.stubs`.
+replacement on that path, provide a component in the stub entry.
 
 **Custom directives on native Vapor mounts.** To make an app-level `v-focus`
 do nothing in one test, register a no-op for that mount:
@@ -229,11 +233,15 @@ import in Vitest, mock its module, for example
 `vi.mock('./focus', () => ({ vFocus: () => {} }))` for a named export. This
 replaces every use of that import in the test, even under a different name.
 
-On a VDOM mount, `global.stubs: { vFocus: true }` turns `v-focus` into a no-op
-when the component registers `focus` in its `directives` option. Native Vapor
-mounts reject that same stub. The limitation on direct imports predates Vapor:
-in VDOM `<script setup>` components, `global.stubs` cannot replace a directive
-that the template uses directly from an import.
+With a Vue development build, native Vapor mounts also accept
+`global.stubs: { vFocus: true }` to turn an app-level or component-local `focus`
+registration into a no-op. Use a Vapor directive function instead of `true` to
+provide a per-mount replacement. In `config.global.stubs`, use `true` for a
+no-op or `{ vapor: replacement }` for a Vapor-only function. Bare functions in
+shared config keep their VDOM calling convention. Per-mount entries with the
+same key replace defaults, and `false` opts out. Native mount options reject
+VDOM directive objects. As with VDOM, stubbing does not replace a directive the template
+uses directly from a `<script setup>` import.
 
 Installing `vaporInteropPlugin` on a native mount does not enable `global.mocks`
 or `global.mixins`. An ordinary VDOM mount can still mock a template's `$t`:

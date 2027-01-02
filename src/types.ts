@@ -5,6 +5,7 @@ import type {
   ComponentInternalInstance,
   ComponentOptions,
   Directive,
+  DirectiveModifiers,
   FunctionalComponent,
   Plugin,
   Ref,
@@ -111,7 +112,22 @@ export interface RenderMountingOptions<
   attachTo?: never
 }
 
-export type Stub = boolean | Component | Directive
+// Keep the Vapor directive signature structural for Vue 3.5 consumers.
+export type VaporDirective = (
+  el: any,
+  getter?: () => any,
+  arg?: () => any,
+  modifiers?: DirectiveModifiers
+) => (() => void) | void
+
+export type VaporDirectiveStub = { vapor: VaporDirective }
+
+export type Stub =
+  | boolean
+  | Component
+  | Directive
+  | VaporDirective
+  | VaporDirectiveStub
 export type Stubs = Record<string, Stub> | Array<string>
 export type GlobalMountOptions = {
   /**
@@ -152,7 +168,7 @@ export type GlobalMountOptions = {
    */
   directives?: Record<string, Directive>
   /**
-   * Stubs a component for components under testing.
+   * Stubs components or directives for components under testing.
    * @default "{ transition: true, 'transition-group': true }"
    * @see https://test-utils.vuejs.org/api/#global-stubs
    */

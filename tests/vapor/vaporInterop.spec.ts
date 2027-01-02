@@ -33,6 +33,7 @@ import Card from './Card.vue'
 import CommentedRoot from './CommentedRoot.vue'
 import ConditionalRoot from './ConditionalRoot.vue'
 import Counter from './Counter.vue'
+import Directed from './Directed.vue'
 import DiscoveryParent from './DiscoveryParent.vue'
 import ExposedCounter from './ExposedCounter.vue'
 import GlobalDefaults from './GlobalDefaults.vue'
@@ -52,6 +53,73 @@ const interop = (Vue as unknown as { vaporInteropPlugin: Plugin })
 describe('Vapor interop', () => {
   enableAutoUnmount(afterEach)
   afterEach(() => vi.restoreAllMocks())
+
+  test('keeps Vapor directive replacements out of VDOM and stubs VDOM-local no-ops', () => {
+    const VdomLeaf = defineComponent({
+      directives: {
+        local: (el: Element) => {
+          el.textContent = 'real local'
+        }
+      },
+      template: '<p v-local></p>'
+    })
+    const GlobalChild = defineComponent({
+      components: { VdomLeaf, Directed },
+      directives: VdomLeaf.directives,
+      template:
+        '<p v-label="\'VDOM\'"></p><p v-local></p><VdomLeaf /><Directed label="nested" />'
+    })
+    const original = config.global.stubs
+    config.global.stubs = {
+      ...original,
+      vLabel: {
+        vapor(el, getter) {
+          // Calling the getter makes this fail if VDOM passes a binding object.
+          el.textContent = `stub ${getter?.()}`
+        }
+      },
+      vLocal: true
+    }
+    const label = (el: Element) => {
+      el.textContent = 'real app'
+    }
+    const plugin = (app: App) => app.directive('label', label)
+    try {
+      const root = mount(GlobalDefaults, {
+        experimentalVapor: true,
+        global: {
+          plugins: [interop, plugin],
+          components: { GlobalChild }
+        }
+      })
+      // In order: the VDOM app directive, two VDOM-local no-ops, and the
+      // Vapor replacement on a child reached through VDOM.
+      expect(root.findAll('p').map(p => p.text())).toEqual([
+        'real app',
+        '',
+        '',
+        'stub nested'
+      ])
+      expect(
+        mount(GlobalChild, { global: { plugins: [interop, plugin] } })
+          .get('p')
+          .text()
+      ).toBe('real app')
+
+      const renderVaporLabel = (stubs?: { vLabel: false }) =>
+        mount(Directed, {
+          experimentalVapor: true,
+          props: { label: 'Vapor' },
+          global: { directives: { label }, stubs }
+        }).text()
+      expect(renderVaporLabel()).toBe('stub Vapor')
+      expect(renderVaporLabel({ vLabel: false })).toBe('real app')
+      // Opting out for one mount leaves the shared replacement in place.
+      expect(renderVaporLabel()).toBe('stub Vapor')
+    } finally {
+      config.global.stubs = original
+    }
+  })
 
   describe('interop plugin', () => {
     test('does not render a VDOM child in a Vapor root without interop', () => {
@@ -1300,17 +1368,52 @@ describe('Vapor interop', () => {
       }
     )
 
-    test('ignores inherited stubs on Vapor mounts but preserves them and their slots for VDOM', () => {
-      const GlobalChild = { template: '<strong>real child</strong>' }
+    test.each([
+      ['render function', { render: () => h('em', 'replacement') }],
+      ['template', { template: '<em>replacement</em>' }]
+    ] as const)(
+      'requires interop only when a configured VDOM stub with a %s is rendered in Vapor',
+      (_, Replacement) => {
+        config.global.stubs = { StubbedChild: Replacement }
+        const options = {
+          experimentalVapor: true as const,
+          props: { name: 'Ada' }
+        }
+
+        // An unused VDOM replacement should not make an unrelated mount fail.
+        expect(mount(Greeting, options).text()).toBe('Hello, Ada!')
+        expect(() => mount(StubParent, options)).toThrow(
+          'The "StubbedChild" stub is a VDOM component. Add vaporInteropPlugin to global.plugins'
+        )
+        config.global.plugins = [interop]
+        expect(mount(StubParent, options).get('em').text()).toBe('replacement')
+      }
+    )
+
+    test('inherits component stubs on Vapor mounts and keeps per-mount overrides local', () => {
+      const GlobalChild = {
+        template: '<strong>real child</strong><span><slot /></span>'
+      }
       config.global.components = { GlobalChild }
       config.global.stubs = { GlobalChild: true }
       config.global.renderStubDefaultSlot = true
 
-      const vapor = mount(GlobalDefaults, {
-        experimentalVapor: true,
-        global: { plugins: [interop] }
-      })
-      expect(vapor.get('strong').text()).toBe('real child')
+      const mountVapor = (stubs?: Record<string, boolean | Vue.Component>) =>
+        mount(GlobalDefaults, {
+          experimentalVapor: true,
+          global: { plugins: [interop], stubs }
+        })
+
+      expect(mountVapor().get('global-child-stub').text()).toBe('')
+      const replacement = { template: '<em>local stub</em>' }
+      expect(mountVapor({ GlobalChild: replacement }).get('em').text()).toBe(
+        'local stub'
+      )
+      const live = mountVapor({ GlobalChild: false })
+      expect(live.get('strong').text()).toBe('real child')
+      // The real child confirms the slot was supplied in the same mount path.
+      expect(live.get('span').text()).toBe('slot content')
+      expect(mountVapor().get('global-child-stub').text()).toBe('')
 
       // Without resetting config, a VDOM parent should get the stub with its slot.
       const vdom = mount({

@@ -1,7 +1,7 @@
 import * as Vue from 'vue'
 import type { App, ComponentOptions, ConcreteComponent } from 'vue'
-import { registerStub, resolvedVaporStubs } from '../stubs'
-import { isComponent } from '../utils'
+import { registerStub, resolvedVaporStubs, stubDefinitions } from '../stubs'
+import { isComponent, isObjectComponent } from '../utils'
 import {
   getComponentName,
   getComponentNameInRegistry,
@@ -16,6 +16,7 @@ import {
   resolveBuiltInStub,
   resolveStubProps
 } from './stubComponentsTransformer'
+import type { DirectiveReplacement } from './stubDirectivesTransformer'
 
 interface VaporTemplateOwner {
   type: ComponentOptions
@@ -46,7 +47,10 @@ export function installVaporStubs(
     CreateStubComponentsTransformerConfig,
     'stubs' | 'shallow' | 'renderStubDefaultSlot'
   >,
-  mountRoot?: App['_component']
+  mountRoot?: App['_component'],
+  patchDirectives?: (
+    component: ComponentOptions
+  ) => Record<string, Exclude<DirectiveReplacement, true>> | undefined
 ) {
   if (!installVaporComponentTransform) return false
 
@@ -116,6 +120,23 @@ export function installVaporStubs(
     return stub
   }
 
+  function customStub(stub: ConcreteComponent, name: string) {
+    const replacement = copyStub(stub, true)
+    // Unmarked functions and setup-only objects can return Vapor blocks.
+    // Check the app at render time, after its plugins have been installed.
+    if (
+      isObjectComponent(replacement) &&
+      (replacement.render || replacement.template) &&
+      !Reflect.get(replacement, '__vapor') &&
+      !Reflect.get(app._context, 'vdom')
+    ) {
+      throw new Error(
+        `The "${name}" stub is a VDOM component. Add vaporInteropPlugin to global.plugins to use it in a Vapor mount`
+      )
+    }
+    return replacement
+  }
+
   function transform(
     type: ConcreteComponent,
     owner?: VaporTemplateOwner | null
@@ -125,7 +146,7 @@ export function installVaporStubs(
       const stub = resolveBuiltInStub(builtIn, stubs)
       if (stub === false) return type
       if (stub === true) return createStub(builtIn, type, true)
-      if (isComponent(stub)) return copyStub(stub, true)
+      if (isComponent(stub)) return customStub(stub, builtIn)
     }
 
     const { stub, name } = matchStub(
@@ -135,7 +156,7 @@ export function installVaporStubs(
       app._context.components,
       getComponentName(null, type)
     )
-    if (isComponent(stub)) return copyStub(stub, true)
+    if (isComponent(stub)) return customStub(stub, name)
     if (stub === false) return type
 
     // Shallow mounting alone should not stub the resolved child of an async
@@ -158,23 +179,43 @@ export function installVaporStubs(
     VaporTemplateOwner | App,
     WeakMap<ConcreteComponent, ConcreteComponent>
   >()
+  const directiveSources = new WeakMap<ConcreteComponent, ConcreteComponent>()
   let hasMountedComponent = false
   installVaporComponentTransform(app, (type, owner) => {
     // The synthetic mount root first renders the component under test, which
     // stays real. It also owns the mounting-option slots, whose content doesn't.
-    if (!hasMountedComponent && mountRoot && owner?.type === mountRoot) {
-      hasMountedComponent = true
-      return type
-    }
+    const isMountedRoot =
+      !hasMountedComponent && mountRoot && owner?.type === mountRoot
+    if (isMountedRoot) hasMountedComponent = true
     const key = owner ?? app
     let byType = cache.get(key)
     if (!byType) cache.set(key, (byType = new WeakMap()))
-    const cached = byType.get(type)
+    const cached = isMountedRoot ? undefined : byType.get(type)
     if (cached) return cached
-    const replacement = transform(type, owner)
-    byType.set(type, replacement)
-    if (replacement !== type)
-      registerStub({ source: type, stub: replacement }, app)
+    // Vue resolves recursive references to the current type. Match against
+    // the source for stubbing and lookup, but reuse the patched type if it stays real.
+    const source = directiveSources.get(type) ?? type
+    let replacement = isMountedRoot ? type : transform(source, owner)
+    if (replacement === source) replacement = type
+    if (
+      patchDirectives &&
+      isObjectComponent(replacement) &&
+      !directiveSources.has(replacement)
+    ) {
+      const directives = patchDirectives(replacement)
+      if (directives) {
+        const patched = {
+          ...replacement,
+          directives: { ...replacement.directives, ...directives }
+        } as ConcreteComponent
+        const stubDefinition = stubDefinitions.get(replacement)
+        if (stubDefinition) stubDefinitions.set(patched, stubDefinition)
+        directiveSources.set(patched, replacement)
+        replacement = patched
+      }
+    }
+    if (!isMountedRoot) byType.set(type, replacement)
+    if (replacement !== type) registerStub({ source, stub: replacement }, app)
     return replacement
   })
   // Vue exports the installer in production, but does not install the hook.

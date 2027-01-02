@@ -516,6 +516,24 @@ describe('Vapor component discovery', () => {
     expect(nested.vm).toHaveProperty('depth', 0)
   })
 
+  test('finds implicit recursive instances by definition after directive stubbing', () => {
+    const root = mount(DiscoveryParent, {
+      experimentalVapor: true,
+      props: { ids: [], mixed: true },
+      global: {
+        components: { Bridge: RecursiveRoot },
+        stubs: { vLeaf: true }
+      }
+    })
+
+    // Prove the directive was stubbed before checking that both recursive
+    // instances still match the original component definition.
+    expect(root.get('span').attributes('data-leaf')).toBeUndefined()
+    expect(
+      root.findAllComponents(RecursiveRoot).map(child => child.vm.depth)
+    ).toEqual([1, 0])
+  })
+
   test('matches CSS against component root elements in DOM order', async () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
@@ -553,7 +571,10 @@ describe('Vapor component discovery', () => {
   })
 
   test('matches a component through a slot flattened by Transition', () => {
-    const root = mount(DiscoveryFragments, { experimentalVapor: true })
+    const root = mount(DiscoveryFragments, {
+      experimentalVapor: true,
+      global: { stubs: { transition: false } }
+    })
 
     expect(
       root.findAllComponents('.transitioned').map(child => child.element)
@@ -592,7 +613,11 @@ describe('Vapor component discovery', () => {
     const root = mount(DiscoveryParent, {
       experimentalVapor: true,
       props: { ids: [], mixed: true },
-      global: { plugins: [interop], components: { Bridge } }
+      global: {
+        plugins: [interop],
+        components: { Bridge },
+        stubs: { transition: false }
+      }
     })
 
     const outlet = root.getComponent('.vdom-slot')

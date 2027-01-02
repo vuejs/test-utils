@@ -249,7 +249,7 @@ describe('Vapor stubs', () => {
       const wrapper = mount(StubTransitions, {
         experimentalVapor: true,
         global: {
-          stubs: stubbed ? { Transition: true, TransitionGroup: true } : {}
+          stubs: stubbed ? {} : { transition: false, 'transition-group': false }
         }
       })
 
@@ -638,6 +638,7 @@ describe('Vapor stubs', () => {
       const wrapper = mount(StubParent, {
         experimentalVapor: true,
         props: { name: 'Ada', transition: true },
+        // The PascalCase override must beat the inherited `transition: true`.
         global: { plugins: [interop], stubs: { Transition: replacement } }
       })
       expect(wrapper.find('em').exists()).toBe(true)
@@ -656,24 +657,39 @@ describe('Vapor stubs', () => {
 
     // Vite inlines Vue's NODE_ENV check in the browser bundle.
     test.skipIf(typeof process === 'undefined' || !process.versions?.node)(
-      'rejects native shallow mounting when Vue disables stubbing in production',
-      () => {
-        const childSetup = vi.fn()
+      'skips inherited stubs but rejects explicit stubbing when Vue disables stubbing',
+      ({ onTestFinished }) => {
+        const oldStubs = config.global.stubs
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         vi.stubEnv('NODE_ENV', 'production')
-        try {
-          expect(() =>
-            shallowMount(StubParent, {
-              experimentalVapor: true,
-              props: { name: 'Ada' },
-              global: { provide: { childSetup } }
-            })
-          ).toThrow(
-            'require a Vue development build with Vapor stubbing support'
-          )
-          expect(childSetup).not.toHaveBeenCalled()
-        } finally {
+        // Keep the environment unchanged until auto-unmount has run.
+        onTestFinished(() => {
+          config.global.stubs = oldStubs
           vi.unstubAllEnvs()
+        })
+        const options = {
+          experimentalVapor: true as const,
+          props: { name: 'Ada' }
         }
+        const unsupported =
+          'require a Vue development build with Vapor stubbing support'
+
+        // Automatic transition stubs alone must not log or consume the warning.
+        expect(mount(Greeting, options).text()).toBe('Hello, Ada!')
+        expect(warn).not.toHaveBeenCalled()
+
+        config.global.stubs = { StubbedChild: true, UnrelatedChild: true }
+        expect(mount(StubParent, options).get('strong').text()).toBe('Ada')
+        expect(warn.mock.calls).toEqual([
+          [expect.stringContaining('ignores stubs set in config.global.stubs')]
+        ])
+        expect(() => shallowMount(StubParent, options)).toThrow(unsupported)
+        expect(() =>
+          mount(StubParent, {
+            ...options,
+            global: { stubs: { StubbedChild: true } }
+          })
+        ).toThrow(unsupported)
       }
     )
 
@@ -749,6 +765,20 @@ describe('Vapor stubs', () => {
 
       expect(wrapper.getComponent(StubbedChild).text()).toBe('Hello, Ada!')
       expect(childSetup).not.toHaveBeenCalled()
+    })
+
+    // Both unmarked shapes can return native blocks without using VDOM.
+    test.each([
+      ['function', () => document.createTextNode('native stub')],
+      ['setup object', { setup: () => document.createTextNode('native stub') }]
+    ] as const)('renders an unmarked %s stub without interop', (_, stub) => {
+      const wrapper = mount(StubParent, {
+        experimentalVapor: true,
+        props: { name: 'Ada' },
+        global: { stubs: { StubbedChild: stub } }
+      })
+
+      expect(wrapper.get('main').text()).toBe('native stub')
     })
 
     test('uses interop for a custom VDOM stub without leaking its lookup alias', () => {
@@ -853,10 +883,11 @@ describe('Vapor stubs', () => {
       expect(document.body.querySelector('.static-teleported')).toBeNull()
     })
 
-    test('keeps both transitions real by default on a native Vapor mount', () => {
+    test('keeps both native transitions real when opted out per mount', () => {
       const wrapper = mount(StubParent, {
         experimentalVapor: true,
-        props: { name: 'Ada', transition: true }
+        props: { name: 'Ada', transition: true },
+        global: { stubs: { transition: false, 'transition-group': false } }
       })
 
       // Transition adds no wrapper; TransitionGroup renders its requested <ul>.
@@ -864,11 +895,10 @@ describe('Vapor stubs', () => {
       expect(wrapper.get('main > ul > li').text()).toBe('group content')
     })
 
-    test('matches native transition built-ins and keeps their default slot content', () => {
+    test('stubs both native transitions by default and keeps their slot content', () => {
       const wrapper = mount(StubParent, {
         experimentalVapor: true,
-        props: { name: 'Ada', transition: true },
-        global: { stubs: { Transition: true, 'transition-group': true } }
+        props: { name: 'Ada', transition: true }
       })
 
       expect(wrapper.get('transition-stub > p').text()).toBe(
@@ -986,7 +1016,7 @@ describe('Vapor stubs', () => {
         global: {
           plugins: [interop],
           components: { Bridge },
-          stubs: { Bridge: false, TransitionGroup: Replacement }
+          stubs: { Bridge: false, 'transition-group': Replacement }
         }
       })
 

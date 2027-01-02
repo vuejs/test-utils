@@ -2,7 +2,6 @@ import type {
   Component,
   ComponentPublicInstance,
   DefineComponent,
-  DirectiveModifiers,
   VNode
 } from 'vue'
 import type {
@@ -13,7 +12,12 @@ import type {
 import { createInstance } from './createInstance'
 import { attachVaporEmitListener } from './emit'
 import { rendersVapor } from './stubs'
-import type { GlobalMountOptions, MountingOptions } from './types'
+import type {
+  GlobalMountOptions,
+  MountingOptions,
+  VaporDirective,
+  VaporDirectiveStub
+} from './types'
 import { trackInstance } from './utils/autoUnmount'
 import type { VueWrapper } from './vueWrapper'
 import { createVueWrapper } from './wrapperFactory'
@@ -31,14 +35,6 @@ type WithArray<T> = T | T[]
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 type ComponentData<T> = T extends { data?(...args: any): infer D } ? D : {}
-
-// Keep the Vapor directive signature structural for Vue 3.5 consumers.
-type VaporDirective = (
-  el: any,
-  getter?: () => any,
-  arg?: () => any,
-  modifiers?: DirectiveModifiers
-) => (() => void) | void
 
 // Vapor instances expose `slots`, where VDOM instances expose `$slots`.
 type MountedSlots<T> = T extends new (...args: any) => {
@@ -81,7 +77,12 @@ type VaporMountingOptions<T, P> = Pick<
     directives?: Record<string, VaporDirective>
     mixins?: never
     mocks?: never
-    stubs?: Record<string, Component | boolean> | string[]
+    stubs?:
+      | Record<
+          string,
+          Component | VaporDirective | VaporDirectiveStub | boolean
+        >
+      | string[]
   }
 }
 

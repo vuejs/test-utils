@@ -36,6 +36,7 @@ import {
   isObject,
   isObjectComponent,
   isScriptSetup,
+  isVaporDirectiveStub,
   mergeDeep,
   mergeGlobalProperties
 } from './utils'
@@ -52,8 +53,15 @@ import {
   installVNodeTransformer
 } from './vnodeTransformers/util'
 import type { CreateStubComponentsTransformerConfig } from './vnodeTransformers/stubComponentsTransformer'
-import { createStubComponentsTransformer } from './vnodeTransformers/stubComponentsTransformer'
-import { createStubDirectivesTransformer } from './vnodeTransformers/stubDirectivesTransformer'
+import {
+  createStubComponentsTransformer,
+  resolveBuiltInStub
+} from './vnodeTransformers/stubComponentsTransformer'
+import {
+  type DirectiveReplacement,
+  createDirectiveStubPatcher,
+  createStubDirectivesTransformer
+} from './vnodeTransformers/stubDirectivesTransformer'
 import { installVaporStubs } from './vnodeTransformers/vaporComponentTransform'
 
 const MOUNT_OPTIONS: ReadonlyArray<
@@ -136,9 +144,12 @@ function validateVaporMountOptions(
     Object.values(mountGlobal.directives ?? {}).some(
       directive => typeof directive !== 'function'
     ) && 'global.directives',
-    mountGlobal.stubs &&
-      Object.keys(getDirectivesFromStubs(mountGlobal.stubs)).length > 0 &&
-      'global.stubs (directives)'
+    Object.values(getDirectivesFromStubs(mountGlobal.stubs ?? {})).some(
+      stub =>
+        stub !== true &&
+        typeof stub !== 'function' &&
+        !isVaporDirectiveStub(stub)
+    ) && 'global.stubs (object directives)'
   ].filter(Boolean)
   if (unsupported.length) {
     throw new Error(
@@ -147,29 +158,25 @@ function validateVaporMountOptions(
   }
 }
 
-// Stubs installed by Test Utils itself, not by users: no warning for these.
-const DEFAULT_CONFIG_STUBS = new Set(['transition', 'transition-group'])
-
 // Lists user-set config.global defaults that Vapor mounts skip.
 export function getIgnoredVaporGlobalDefaults(
   configGlobal: GlobalMountOptions
 ): string[] {
-  const stubs = configGlobal.stubs ?? {}
-  const stubEntries = Array.isArray(stubs)
-    ? stubs.map(name => [name, true] as const)
-    : Object.entries(stubs)
   return [
     configGlobal.mixins?.length && 'mixins',
     Object.keys(configGlobal.mocks ?? {}).length && 'mocks',
-    stubEntries.some(
-      ([name, stub]) =>
-        stub && !(stub === true && DEFAULT_CONFIG_STUBS.has(name))
-    ) && 'stubs',
+    Object.values(getDirectivesFromStubs(configGlobal.stubs ?? {})).some(
+      stub =>
+        stub !== true &&
+        typeof stub !== 'function' &&
+        !isVaporDirectiveStub(stub)
+    ) && 'stubs (object directives)',
     configGlobal.renderStubDefaultSlot && 'renderStubDefaultSlot'
   ].filter((key): key is string => typeof key === 'string')
 }
 
 let hasWarnedIgnoredVaporGlobalDefaults = false
+let hasWarnedUnavailableVaporStubs = false
 
 // Shared setup files often set these for VDOM tests; say so once, not per mount.
 function warnIgnoredVaporGlobalDefaults() {
@@ -320,10 +327,58 @@ function createVaporInstance(
     )
   warnIgnoredVaporGlobalDefaults()
 
-  // VDOM-only defaults (including its automatic transition stubs) do not
-  // spill over into an explicitly native mount.
-  const stubs = getComponentsFromStubs(options.global?.stubs ?? {})
-  const usesStubs = options.shallow || Object.values(stubs).some(Boolean)
+  const mountStubs = getComponentsFromStubs(options.global?.stubs ?? {})
+  const global = mergeGlobalProperties(options.global)
+  const stubs = getComponentsFromStubs(global.stubs)
+  // A mount-level built-in alias takes precedence over either inherited spelling.
+  for (const tag of ['transition', 'transition-group']) {
+    const stub = resolveBuiltInStub(tag, mountStubs)
+    if (stub === undefined) continue
+    delete stubs[capitalize(camelize(tag))]
+    stubs[tag] = stub
+  }
+  const mountDirectives = getDirectivesFromStubs(options.global?.stubs ?? {})
+  const directiveEntries = Object.entries(getDirectivesFromStubs(global.stubs))
+  const vaporDirectives: Record<string, DirectiveReplacement> = {}
+  const vdomDirectives: Record<string, DirectiveReplacement> = {}
+  const noops: Record<string, true> = {}
+  // Vapor passes a getter where VDOM passes a binding object. A bare function
+  // has no renderer marker, so use the mount options to disambiguate it.
+  for (const [name, stub] of directiveEntries) {
+    if (stub === true) {
+      vaporDirectives[name] = vdomDirectives[name] = noops[name] = true
+    } else if (isVaporDirectiveStub(stub)) {
+      vaporDirectives[name] = stub.vapor
+    } else if (Object.prototype.hasOwnProperty.call(mountDirectives, name)) {
+      vaporDirectives[name] = stub
+    } else {
+      // Bare defaults keep their VDOM calling convention in mixed trees.
+      vdomDirectives[name] = stub
+    }
+  }
+  const patchVaporDirectives = createDirectiveStubPatcher(vaporDirectives)
+  const patchVdomDirectives = createDirectiveStubPatcher(vdomDirectives)
+  const requestedStubs =
+    options.shallow ||
+    Object.values(mountStubs).some(Boolean) ||
+    Object.keys(mountDirectives).length > 0
+  // Automatic transition stubs still run in development, but should not warn
+  // when Vue disables the hook in production and the user configured nothing.
+  const configuredStubs =
+    Object.keys(vaporDirectives).length > 0 ||
+    Object.entries(stubs).some(
+      ([name, stub]) =>
+        stub &&
+        !(
+          stub === true &&
+          (name === 'transition' || name === 'transition-group')
+        )
+    )
+  const usesStubs =
+    requestedStubs ||
+    configuredStubs ||
+    Object.values(stubs).some(Boolean) ||
+    Object.keys(vdomDirectives).length > 0
 
   const props = createMountProps(options)
   // Vue copies app root props once. Pass a reactive v-bind source to the
@@ -349,39 +404,63 @@ function createVaporInstance(
   }
   const app = createVaporApp(root)
   attachEmitListener()
-  const global = mergeGlobalProperties(options.global)
-  if (usesStubs) {
-    const stubOptions = {
-      rootComponents: {},
-      stubs,
-      shallow: options.shallow,
-      renderStubDefaultSlot: false
-    }
-    if (!installVaporStubs(app, stubOptions, app._component)) {
-      throw new Error(
-        'Vapor stubs and shallow mounting require a Vue development build with Vapor stubbing support'
-      )
-    }
+  const stubOptions = {
+    rootComponents: {},
+    stubs,
+    shallow: options.shallow,
+    renderStubDefaultSlot: false
+  }
+  // Vue calls the Vapor hook before choosing a renderer for the child. Put
+  // Vapor replacements on the component so VDOM still sees the app registry.
+  const stubsInstalled =
+    usesStubs &&
+    installVaporStubs(app, stubOptions, app._component, replacement =>
+      Reflect.get(replacement, '__vapor') || !Reflect.get(app._context, 'vdom')
+        ? patchVaporDirectives(replacement.directives, app._context.directives)
+        : patchVdomDirectives(replacement.directives)
+    )
+  if (stubsInstalled) {
     // The hook only owns native Vapor edges. VDOM descendants still create
     // VNodes, including when they render a Vapor child via interop.
     installVNodeTransformer(
       app,
       createVNodeTransformer({
         transformers: [
-          createStubComponentsTransformer({ ...stubOptions, stubApp: app })
+          createStubComponentsTransformer({ ...stubOptions, stubApp: app }),
+          createStubDirectivesTransformer({
+            directives: vdomDirectives,
+            patchVapor: directives =>
+              patchVaporDirectives(directives, app._context.directives)
+          })
         ],
         vaporApp: app
       }),
       false
     )
+  } else if (requestedStubs) {
+    throw new Error(
+      'Vapor stubs and shallow mounting require a Vue development build with Vapor stubbing support'
+    )
+  } else if (configuredStubs && !hasWarnedUnavailableVaporStubs) {
+    hasWarnedUnavailableVaporStubs = true
+    console.warn(
+      'Vapor mounting ignores stubs set in config.global.stubs because this Vue build does not support Vapor stubbing.'
+    )
   }
   configureApp(app, { ...global, mixins: [], stubs: {} })
 
-  // Unresolved template components become plain elements before the hook runs.
-  // Vue tries PascalCase last, so placeholders don't shadow other spellings.
-  for (const [name, stub] of Object.entries(stubs)) {
-    const key = capitalize(camelize(name))
-    if (stub && !app.component(key)) app.component(key, { name })
+  if (stubsInstalled) {
+    // Only a no-op can be installed in the shared registry for both renderers.
+    Object.assign(
+      app._context.directives,
+      createDirectiveStubPatcher(noops)(app._context.directives)
+    )
+    // Unresolved template components become plain elements before the hook runs.
+    // Vue tries PascalCase last, so placeholders don't shadow other spellings.
+    for (const [name, stub] of Object.entries(stubs)) {
+      const key = capitalize(camelize(name))
+      if (stub && !app.component(key)) app.component(key, { name })
+    }
   }
   return { app, props, componentRef: null }
 }
